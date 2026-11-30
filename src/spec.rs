@@ -79,9 +79,14 @@ pub fn generate(e: &mut Engine, d: &mut dyn Drafter, prompt: &[i32], n: usize, b
 /// Longest-suffix copy proposal: finds the earlier occurrence with the longest common suffix (>= `min_n`) and
 /// proposes what followed it (up to `max` tokens).
 pub fn copy_proposal(h: &[i32], min_n: usize, max_n: usize, max: usize) -> Vec<i32> {
+    copy_proposal_m(h, min_n, max_n, max).1
+}
+
+/// copy_proposal plus the length of the suffix match it was found with (0: none).
+pub fn copy_proposal_m(h: &[i32], min_n: usize, max_n: usize, max: usize) -> (usize, Vec<i32>) {
     let len = h.len();
     if len < min_n + 1 {
-        return vec![];
+        return (0, vec![]);
     }
     let mut best: (usize, usize) = (0, 0); // (match length, start of continuation)
     for i in (0..len - 1).rev() {
@@ -97,10 +102,10 @@ pub fn copy_proposal(h: &[i32], min_n: usize, max_n: usize, max: usize) -> Vec<i
         }
     }
     if best.0 == 0 {
-        return vec![];
+        return (0, vec![]);
     }
     let end = (best.1 + max).min(len);
-    h[best.1..end].to_vec()
+    (best.0, h[best.1..end].to_vec())
 }
 
 /// Online policy: picks how many tokens to verify, from measured acceptance and a linear cost model.
@@ -383,27 +388,174 @@ pub fn generate_hybrid(e: &mut Engine, prompt: &[i32], n: usize, block: usize, m
     generate_hybrid_cb(e, prompt, n, block, max_copy, use_dspark, &mut |_: &[i32]| true)
 }
 
+/// What a policy knows before a round starts (no candidate has been generated yet, except the copy proposal, which is a host-side
+/// suffix search over the history).
+pub struct RoundInfo<'a> {
+    pub round: usize,
+    pub produced: usize,     // tokens committed so far
+    pub remaining: usize,    // tokens still wanted
+    pub copy: &'a [i32],     // copy proposal (may be empty)
+    pub copy_match: usize,   // suffix match length the copy proposal was found with
+    pub pending: usize,      // target hidden states not yet ingested by the drafter
+    pub has_dspark: bool,
+    pub kmax_dspark: usize,
+    pub kmax_copy: usize,
+    pub margin: f64,         // mean top-1 / top-2 logit margin of the target over the last committed rows (NaN: not tracked)
+}
+
+/// One executed round (XI_ROUND_LOG=file writes them as JSON lines).
+#[derive(Debug, Clone, Default)]
+pub struct RoundRec {
+    pub round: usize,
+    pub pos: usize,          // tokens committed before the round
+    pub kind: u8,            // 0 plain, 1 DSpark, 2 copy
+    pub cand: usize,         // candidate tokens available (copy proposal length / 7 for DSpark)
+    pub k: usize,            // tokens proposed to the verifier
+    pub acc: usize,          // accepted proposals
+    pub committed: usize,    // tokens committed by the round (acc + 1)
+    pub copy_match: usize,
+    pub copy_len: usize,     // copy proposal length available at decision time (also in DSpark / plain rounds)
+    pub pending: usize,
+    pub t_ctl: f64,          // s: decision (incl. copy search)
+    pub t_ingest: f64,
+    pub t_draft: f64,
+    pub t_verify: f64,       // plain rounds: the T = 1 forward
+    pub t_commit: f64,       // commit / rollback of the verify window
+    pub dspark_rate: f64,    // policy's DSpark acceptance estimate (P(first draft accepted)) at decision time
+    pub pred: f64,           // policy's predicted tok/s of the chosen action
+}
+impl RoundRec {
+    pub fn total(&self) -> f64 { self.t_ctl + self.t_ingest + self.t_draft + self.t_verify + self.t_commit }
+    pub fn json(&self) -> String {
+        format!("{{\"round\":{},\"pos\":{},\"kind\":\"{}\",\"cand\":{},\"k\":{},\"acc\":{},\"committed\":{},\"copy_match\":{},\"copy_len\":{},\"pending\":{},\"t_ctl_ms\":{:.4},\"t_ingest_ms\":{:.4},\"t_draft_ms\":{:.4},\"t_verify_ms\":{:.4},\"t_commit_ms\":{:.4},\"dspark_rate\":{:.3},\"pred_tps\":{:.1},\"tps\":{:.1}}}",
+            self.round, self.pos, ["plain", "dspark", "copy"][self.kind as usize], self.cand, self.k, self.acc, self.committed, self.copy_match, self.copy_len, self.pending,
+            self.t_ctl * 1e3, self.t_ingest * 1e3, self.t_draft * 1e3, self.t_verify * 1e3, self.t_commit * 1e3, self.dspark_rate, self.pred, self.committed as f64 / self.total().max(1e-9))
+    }
+}
+
+/// Mode / length choice of the hybrid decoder. `decide` returns (kind 0 plain / 1 DSpark / 2 copy, k); `observe` sees every executed round.
+pub trait Policy {
+    fn decide(&mut self, info: &RoundInfo) -> (u8, usize);
+    fn observe(&mut self, rec: &RoundRec);
+    fn dspark_rate(&self) -> f64 { 0.0 }
+    fn pred(&self) -> f64 { 0.0 }
+    /// after drafting: the number of DSpark proposals to verify given the drafter's top-1 probabilities (0: verify none, plain step)
+    fn trim(&mut self, _conf: &[f32; 7], k: usize) -> usize { k }
+    /// ingest pending drafter inputs after a round that did not draft (only when the backlog exceeds this)
+    fn ingest_limit(&self) -> usize { 160 }
+    /// the policy uses `RoundInfo::margin` (the executor then reads the target's top-1 / top-2 logits of every pass)
+    fn wants_margin(&self) -> bool { false }
+}
+
+/// The controller used up to commit 4510fb7 (XI_SCHED=old): fixed exploration periods, cooldowns and a margin against plain steps.
+pub struct OldPolicy { ctl: Ctl, last_pred: f64 }
+impl OldPolicy { pub fn new() -> Self { Self { ctl: Ctl::new(0.0225), last_pred: 0.0 } } }
+impl Policy for OldPolicy {
+    fn decide(&mut self, info: &RoundInfo) -> (u8, usize) {
+        let ctl = &mut self.ctl;
+        self.last_pred = 1.0 / ctl.t_plain;
+        if info.round < 3 { return (0, 0); }
+        let margin = 1.03;
+        let cp = info.copy;
+        let fixed_ck: Option<usize> = std::env::var("XIK_COPY_K").ok().and_then(|v| v.parse().ok());
+        let (ck, cr) = if cp.len() >= 2 {
+            match fixed_ck { Some(f) => (f.min(cp.len()), f64::MAX), None => ctl.plan_copy(cp.len()) }
+        } else { (0, 0.0) };
+        if ctl.cooldown > 0 { ctl.cooldown -= 1; }
+        let (dk, dr) = if info.has_dspark && ctl.cooldown == 0 { ctl.plan_dspark(info.kmax_dspark) } else { (0, 0.0) };
+        let (dr, cr) = (dr * ctl.cal_d, cr * ctl.cal_c);
+        let pr = margin / ctl.t_plain;
+        let mut ck = ck; let mut cr = cr;
+        if cp.len() >= 8 && !(ck > 0 && cr > dr && cr > pr) {
+            ctl.since_copy += 1;
+            if ctl.since_copy >= 5 { ctl.since_copy = 0; ck = cp.len().min(12); cr = f64::MAX; }
+        }
+        let (mut kind, mut k) = (0u8, 0usize);
+        if ck > 0 && cr > dr && cr > pr { kind = 2; k = ck; self.last_pred = cr; }
+        else if dk > 0 && dr > pr { kind = 1; k = dk; self.last_pred = dr; }
+        else if info.has_dspark && ctl.cooldown == 0 {
+            ctl.since_probe += 1;
+            if ctl.since_probe >= 16 { ctl.since_probe = 0; kind = 1; k = info.kmax_dspark.min(3); }
+        }
+        if std::env::var("XIK_TRACE_CTL").is_ok() {
+            eprintln!("r{} plain {:.1}/s | dspark k{dk} {:.1}/s | copy k{ck} {:.1}/s (len {}) | est {:?} rate {:.2} tp {:.1}ms sl {:.2}ms td {:.1}ms -> kind {kind} k {k}", info.round, 1.0 / ctl.t_plain, dr, cr, cp.len(), ctl.est.iter().map(|x| (x * 100.0).round() / 100.0).collect::<Vec<_>>(), ctl.copy_rate, ctl.t_plain * 1e3, ctl.slope * 1e3, ctl.t_draft * 1e3);
+        }
+        (kind, k)
+    }
+    fn observe(&mut self, r: &RoundRec) {
+        let ctl = &mut self.ctl;
+        match r.kind {
+            0 => ctl.obs_plain(r.t_verify),
+            2 => {
+                let dt = r.t_verify + r.t_commit;
+                ctl.obs_commit(r.t_commit);
+                ctl.obs_verify(r.k + 1, r.t_verify);
+                ctl.calibrate(false, ctl.pred_copy(r.k), r.committed as f64 / dt);
+                ctl.upd_copy(r.k, r.acc);
+            }
+            _ => {
+                let td = r.t_ingest + r.t_draft;
+                let dt = r.t_verify + r.t_commit;
+                ctl.obs_draft(td);
+                ctl.obs_commit(r.t_commit);
+                ctl.obs_verify(r.k + 1, r.t_verify);
+                ctl.calibrate(true, ctl.pred_dspark(r.k), r.committed as f64 / (td + dt));
+                ctl.upd_dspark(r.k, r.acc);
+                if r.committed as f64 / (td + dt) < 1.0 / ctl.t_plain {
+                    ctl.losses += 1;
+                    if ctl.losses >= 2 { ctl.cooldown = 6usize << ctl.backoff.min(2); ctl.backoff += 1; ctl.losses = 0; }
+                } else { ctl.losses = 0; ctl.backoff = 0; }
+            }
+        }
+    }
+    fn dspark_rate(&self) -> f64 { self.ctl.est[0] }
+    fn pred(&self) -> f64 { self.last_pred }
+}
+
+/// Policy chosen by XI_SCHED (old | new; default new).
+pub fn make_policy() -> Box<dyn Policy> {
+    match std::env::var("XI_SCHED").as_deref() {
+        Ok("old") => Box::new(OldPolicy::new()),
+        _ => Box::new(crate::sched::Sched::new()),
+    }
+}
+
 /// generate_hybrid with a callback called with the committed tokens after every round (streaming); returning false stops generation.
 pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize, max_copy: usize, use_dspark: bool, on_commit: &mut dyn FnMut(&[i32]) -> bool) -> Result<(Vec<i32>, SpecStats, HybridStats), String> {
+    let mut pol = make_policy();
+    generate_hybrid_pol(e, prompt, n, block, max_copy, use_dspark, pol.as_mut(), on_commit)
+}
+
+/// Hybrid decoding with an explicit policy. Every proposal is verified by the target; output equals plain greedy decoding.
+pub fn generate_hybrid_pol(e: &mut Engine, prompt: &[i32], n: usize, block: usize, max_copy: usize, use_dspark: bool, pol: &mut dyn Policy, on_commit: &mut dyn FnMut(&[i32]) -> bool) -> Result<(Vec<i32>, SpecStats, HybridStats), String> {
     use std::time::Instant;
     let mut out = vec![];
     let mut st = SpecStats::default();
     let mut hs = HybridStats::default();
-    let mut ctl = Ctl::new(0.0225);
     let mut hist = prompt.to_vec();
     let tpf = Instant::now();
     let mut bonus = e.prefill_drafting(prompt)?;
     hs.prefill_secs = tpf.elapsed().as_secs_f64();
     let mut rounds = 0usize;
-    let margin = 1.03;
-    let trace = std::env::var("XIK_TRACE_CTL").is_ok();
     let tau: Option<f32> = std::env::var("XI_NEARTIE").ok().and_then(|v| v.parse().ok());
     let diag_pass = std::env::var("XI_DIAG_PASS").is_ok();
-    // XI_FORCE_REF=file (comma separated token ids of a reference output): every target prediction is replaced by the reference token at that position, so the
-    // committed text is identical in every configuration and speed differences are kernel time and drafter acceptance only (XI_DUMP_OUT=file writes `out`).
+    let mut rlog: Option<std::fs::File> = std::env::var("XI_ROUND_LOG").ok().map(|p| std::fs::File::create(p).unwrap());
+    // XI_FORCE_REF=file (comma separated token ids of a reference output): every target prediction is replaced by the reference token at that position.
     let force: Option<Vec<i32>> = std::env::var("XI_FORCE_REF").ok().map(|p| std::fs::read_to_string(p).unwrap().trim().split(',').map(|x| x.parse().unwrap()).collect());
     let apply_force = |am: &mut Vec<i32>, base: usize| {
         if let Some(r) = &force { for (j, v) in am.iter_mut().enumerate() { if let Some(&t) = r.get(base + j) { *v = t; } } }
+    };
+    let kmax_copy = max_copy.min(e.max_tokens - 1);
+    let kmax_dspark = (block - 1).min(7);
+    let want_m = pol.wants_margin();
+    if want_m { e.set_top2(true); }
+    let mwin: usize = std::env::var("XI_SCHED_MWIN").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let mut margins: std::collections::VecDeque<f64> = Default::default();
+    let mut push_m = |e: &mut Engine, rows: usize, keep: usize, m: &mut std::collections::VecDeque<f64>| -> Result<(), String> {
+        if !want_m { return Ok(()); }
+        let t = e.top2(rows)?;
+        for r in 0..keep.min(rows) { m.push_back((t[r][0] - t[r][1]) as f64); if m.len() > mwin { m.pop_front(); } }
+        Ok(())
     };
     while out.len() < n {
         out.push(bonus);
@@ -412,111 +564,55 @@ pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize
             break;
         }
         let tc = Instant::now();
-        // 0 plain, 1 dspark, 2 copy
-        let (mut kind, mut k) = (0u8, 0usize);
-        if rounds >= 3 {
-            let cp = if max_copy > 0 { copy_proposal(&hist, 3, 12, max_copy.min(e.max_tokens - 1)) } else { vec![] };
-            let fixed_ck: Option<usize> = std::env::var("XIK_COPY_K").ok().and_then(|v| v.parse().ok());
-            let (ck, cr) = if cp.len() >= 2 {
-                match fixed_ck {
-                    Some(f) => (f.min(cp.len()), f64::MAX), // forced: always copy when a proposal exists
-                    None => ctl.plan_copy(cp.len()),
-                }
-            } else { (0, 0.0) };
-            if ctl.cooldown > 0 { ctl.cooldown -= 1; }
-            let (dk, dr) = if use_dspark && ctl.cooldown == 0 { ctl.plan_dspark((block - 1).min(7)) } else { (0, 0.0) };
-            let (dr, cr) = (dr * ctl.cal_d, cr * ctl.cal_c);
-            let pr = margin / ctl.t_plain;
-            // exploration of the copy proposals: their acceptance is learned only by using them
-            let mut ck = ck; let mut cr = cr;
-            if cp.len() >= 8 && !(ck > 0 && cr > dr && cr > pr) {
-                ctl.since_copy += 1;
-                if ctl.since_copy >= 5 { ctl.since_copy = 0; ck = cp.len().min(12); cr = f64::MAX; }
-            }
-            if ck > 0 && cr > dr && cr > pr {
-                kind = 2;
-                k = ck;
-            } else if dk > 0 && dr > pr {
-                kind = 1;
-                k = dk;
-            } else if use_dspark && ctl.cooldown == 0 {
-                ctl.since_probe += 1;
-                if ctl.since_probe >= 16 { // refresh the DSpark statistics now and then
-                    ctl.since_probe = 0;
-                    kind = 1;
-                    k = (block - 1).min(7).min(3);
-                }
-            }
-            if trace {
-                eprintln!("r{rounds} plain {:.1}/s | dspark k{dk} {:.1}/s | copy k{ck} {:.1}/s (len {}) | est {:?} rate {:.2} tp {:.1}ms sl {:.2}ms td {:.1}ms -> kind {kind} k {k}", 1.0 / ctl.t_plain, dr, cr, cp.len(), ctl.est.iter().map(|x| (x * 100.0).round() / 100.0).collect::<Vec<_>>(), ctl.copy_rate, ctl.t_plain * 1e3, ctl.slope * 1e3, ctl.t_draft * 1e3);
-            }
-            if kind == 2 {
-                // proposals travel via `hist`-derived vector
-                let drafts = cp[..k].to_vec();
-                hs.ctl_secs += tc.elapsed().as_secs_f64();
-                let mut ids = vec![bonus];
-                ids.extend_from_slice(&drafts);
-                let t1 = Instant::now();
-                let pos_v = e.pos();
-                let mut am = e.verify(&ids)?;
-                let dv = t1.elapsed().as_secs_f64();
-                apply_force(&mut am, out.len());
-                let mut acc = 0;
-                while acc < drafts.len() && am[acc] == drafts[acc] { acc += 1; }
-                if diag_pass { log_rows(e, &mut hs, pos_v, &am); }
-                let t2 = Instant::now();
-                let fb = near_tie_row(e, tau, ids.len(), acc)?;
-                let fb_tok = if let Some(r) = fb {
-                    // near tie in an accepted row: keep ids[..r] (computed with T > 1), re-run ids[r] with the T = 1 path and take its prediction
-                    let tf = Instant::now();
-                    e.commit(r)?;
-                    let pos1 = e.pos();
-                    let am1 = e.forward(&[ids[r]], false, true)?;
-                    if diag_pass { log_rows(e, &mut hs, pos1, &am1); }
-                    hs.fallbacks += 1; hs.fallback_lost += acc - r; if am1[0] != am[r] { hs.fallback_changed += 1; }
-                    hs.fallback_secs += tf.elapsed().as_secs_f64();
-                    Some((r, am1[0]))
-                } else { e.commit(1 + acc)?; None };
-                ctl.obs_commit(t2.elapsed().as_secs_f64());
-                let dt = dv + t2.elapsed().as_secs_f64();
-                ctl.obs_verify(ids.len(), dv);
-                ctl.calibrate(false, ctl.pred_copy(k), (1 + acc) as f64 / dt);
-                ctl.upd_copy(k, acc);
-                hs.copy_diag.add(cp.len(), k, acc, dv, dt - dv);
-                hs.copy.rounds += 1; hs.copy.tokens += 1 + acc; hs.copy.secs += dt;
-                st.cycles += 1; st.hist[acc.min(8)] += 1; st.drafted += k; st.accepted += acc;
-                let (acc, nb) = match fb_tok { Some(x) => x, None => (acc, am[acc]) };
-                for j in 0..acc { out.push(drafts[j]); hist.push(drafts[j]); }
-                bonus = nb;
-                rounds += 1;
-                if e.has_drafter && e.pending() > 160 { e.ingest_pending()?; }
-                continue;
-            }
-        }
-        hs.ctl_secs += tc.elapsed().as_secs_f64();
-        if kind == 1 {
-            let t0 = Instant::now();
-            e.ingest_pending()?;
-            let ti = t0.elapsed().as_secs_f64();
-            let d7 = e.draft(bonus)?;
-            let td = t0.elapsed().as_secs_f64();
-            hs.ingest_secs += ti; hs.draft_secs += td - ti;
-            ctl.obs_draft(td);
-            let drafts = d7[..k].to_vec();
+        let (cm, cp) = if kmax_copy > 0 { copy_proposal_m(&hist, 3, 12, kmax_copy) } else { (0, vec![]) };
+        let info = RoundInfo { round: rounds, produced: out.len(), remaining: n - out.len(), copy: &cp, copy_match: cm, pending: e.pending(), has_dspark: use_dspark && e.has_drafter, kmax_dspark, kmax_copy,
+            margin: if margins.is_empty() { f64::NAN } else { margins.iter().sum::<f64>() / margins.len() as f64 } };
+        let (kind, k) = pol.decide(&info);
+        let mut rec = RoundRec { round: rounds, pos: out.len(), kind, copy_match: cm, copy_len: cp.len(), pending: info.pending, dspark_rate: pol.dspark_rate(), pred: pol.pred(), ..Default::default() };
+        rec.t_ctl = tc.elapsed().as_secs_f64();
+        hs.ctl_secs += rec.t_ctl;
+        if kind == 0 || k == 0 {
+            rec.kind = 0;
+            let t1 = Instant::now();
+            let pos_p = e.pos();
+            let mut am = e.forward(&[bonus], false, true)?;
+            if diag_pass { log_rows(e, &mut hs, pos_p, &am); }
+            rec.t_verify = t1.elapsed().as_secs_f64();
+            push_m(e, 1, 1, &mut margins)?;
+            apply_force(&mut am, out.len());
+            rec.committed = 1;
+            hs.plain.rounds += 1; hs.plain.tokens += 1; hs.plain.secs += rec.t_verify;
+            st.cycles += 1; st.hist[0] += 1;
+            bonus = am[0];
+            if e.has_drafter && e.pending() > pol.ingest_limit() { let t = Instant::now(); e.ingest_pending()?; rec.t_ingest = t.elapsed().as_secs_f64(); hs.ingest_secs += rec.t_ingest; }
+        } else {
+            let drafts: Vec<i32> = if kind == 1 {
+                let t0 = Instant::now();
+                e.ingest_pending()?;
+                let ti = t0.elapsed().as_secs_f64();
+                let (d7, cf) = e.draft_conf(bonus)?;
+                rec.t_ingest = ti; rec.t_draft = t0.elapsed().as_secs_f64() - ti;
+                hs.ingest_secs += rec.t_ingest; hs.draft_secs += rec.t_draft;
+                rec.cand = 7;
+                let k = pol.trim(&cf, k.min(7));
+                d7[..k].to_vec()
+            } else { rec.cand = cp.len(); cp[..k.min(cp.len())].to_vec() };
+            let k = drafts.len();
+            rec.k = k;
             let mut ids = vec![bonus];
             ids.extend_from_slice(&drafts);
             let t1 = Instant::now();
             let pos_v = e.pos();
-            let mut am = e.verify(&ids)?;
-            let dv = t1.elapsed().as_secs_f64();
+            let mut am = if k == 0 { e.forward(&ids, false, true)? } else { e.verify(&ids)? };
+            rec.t_verify = t1.elapsed().as_secs_f64();
             apply_force(&mut am, out.len());
             let mut acc = 0;
-            while acc < drafts.len() && am[acc] == drafts[acc] { acc += 1; }
+            while acc < k && am[acc] == drafts[acc] { acc += 1; }
             if diag_pass { log_rows(e, &mut hs, pos_v, &am); }
             let t2 = Instant::now();
-            let fb = near_tie_row(e, tau, ids.len(), acc)?;
-            let fb_tok = if let Some(r) = fb {
-                // near tie in an accepted row: keep ids[..r] (computed with T > 1), re-run ids[r] with the T = 1 path and take its prediction
+            let fb = if k == 0 { None } else { near_tie_row(e, tau, ids.len(), acc)? };
+            let fb_tok = if k == 0 { None } else if let Some(r) = fb {
+                // near tie in an accepted row (XI_NEARTIE experiment): keep ids[..r], re-run ids[r] with T = 1
                 let tf = Instant::now();
                 e.commit(r)?;
                 let pos1 = e.pos();
@@ -526,36 +622,26 @@ pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize
                 hs.fallback_secs += tf.elapsed().as_secs_f64();
                 Some((r, am1[0]))
             } else { e.commit(1 + acc)?; None };
-            ctl.obs_commit(t2.elapsed().as_secs_f64());
-            let dt = dv + t2.elapsed().as_secs_f64();
-            ctl.obs_verify(ids.len(), dv);
-            ctl.calibrate(true, ctl.pred_dspark(k), (1 + acc) as f64 / (td + dt));
-            ctl.upd_dspark(k, acc);
-            hs.dspark_diag.add(7, k, acc, dv, dt - dv);
-            if (1 + acc) as f64 / (td + dt) < 1.0 / ctl.t_plain {
-                ctl.losses += 1;
-                if ctl.losses >= 2 { ctl.cooldown = 6usize << ctl.backoff.min(2); ctl.backoff += 1; ctl.losses = 0; }
+            rec.t_commit = t2.elapsed().as_secs_f64();
+            push_m(e, ids.len(), 1 + acc, &mut margins)?;
+            rec.acc = acc;
+            rec.committed = 1 + acc;
+            let dt = rec.t_verify + rec.t_commit;
+            if kind == 1 {
+                hs.dspark_diag.add(7, k, acc, rec.t_verify, rec.t_commit);
+                hs.dspark.rounds += 1; hs.dspark.tokens += 1 + acc; hs.dspark.secs += rec.t_ingest + rec.t_draft + dt;
             } else {
-                ctl.losses = 0; ctl.backoff = 0;
+                hs.copy_diag.add(cp.len(), k, acc, rec.t_verify, rec.t_commit);
+                hs.copy.rounds += 1; hs.copy.tokens += 1 + acc; hs.copy.secs += dt;
             }
-            hs.dspark.rounds += 1; hs.dspark.tokens += 1 + acc; hs.dspark.secs += td + dt;
             st.cycles += 1; st.hist[acc.min(8)] += 1; st.drafted += k; st.accepted += acc;
             let (acc, nb) = match fb_tok { Some(x) => x, None => (acc, am[acc]) };
             for j in 0..acc { out.push(drafts[j]); hist.push(drafts[j]); }
             bonus = nb;
-        } else {
-            let t1 = Instant::now();
-            let pos_p = e.pos();
-            let mut am = e.forward(&[bonus], false, true)?;
-            if diag_pass { log_rows(e, &mut hs, pos_p, &am); }
-            let dt = t1.elapsed().as_secs_f64();
-            apply_force(&mut am, out.len());
-            ctl.obs_plain(dt);
-            hs.plain.rounds += 1; hs.plain.tokens += 1; hs.plain.secs += dt;
-            st.cycles += 1; st.hist[0] += 1;
-            bonus = am[0];
-            if e.has_drafter && e.pending() > 160 { e.ingest_pending()?; }
+            if kind == 2 && e.has_drafter && e.pending() > pol.ingest_limit() { let t = Instant::now(); e.ingest_pending()?; rec.t_ingest = t.elapsed().as_secs_f64(); hs.ingest_secs += rec.t_ingest; }
         }
+        pol.observe(&rec);
+        if let Some(f) = rlog.as_mut() { use std::io::Write; writeln!(f, "{}", rec.json()).unwrap(); }
         rounds += 1;
     }
     out.truncate(n);
@@ -696,5 +782,90 @@ pub fn profile_cycles(e: &mut Engine, prompt: &[i32], cycles: usize, k: usize) -
     let sumk: f64 = (1..=3).map(|t| agg[t][2]).sum::<f64>() / 1e3 / c;
     r += &format!("per cycle: GPU wall {:.2} ms (kernels {:.2} ms, idle {:.2} ms), host wall {:.2} ms\n", gpu_total, sumk, gpu_total - sumk, wall / c * 1e3);
     r += &format!("effective: {:.1} tok/s (host wall), {:.1} tok/s (GPU timeline)\n", accepted as f64 / wall, accepted as f64 / (gpu_total * c / 1e3));
+    Ok(r)
+}
+
+/// Oracle data: plain greedy decoding (T = 1) of `n` tokens, with the DSpark drafter fed every step; at every position i
+/// (anchor = out[i], not yet fed) the 7 DSpark proposals and the copy proposal (as `generate_hybrid_cb` would build it, up to `max_copy`)
+/// are recorded with the longest copy match length. The accepted length of every source at every position follows offline by
+/// comparison with `out` (greedy target = ground truth, since verification is exact). Written as JSON to `path`.
+pub fn oracle_trace(e: &mut Engine, prompt: &[i32], n: usize, max_copy: usize, path: &str) -> Result<Vec<i32>, String> {
+    use std::time::Instant;
+    let mut cur = e.prefill_drafting(prompt)?;
+    let mut hist = prompt.to_vec();
+    let mut out = vec![];
+    let (mut drafts, mut copies, mut cmatch, mut confs) = (vec![], vec![], vec![], vec![]);
+    let (mut tp, mut td, mut ti) = (vec![], vec![], vec![]);
+    let top2 = std::env::var("XIK_TOP2").is_ok();
+    let mut margins: Vec<f64> = vec![];
+    for _ in 0..n {
+        out.push(cur);
+        hist.push(cur);
+        let (m, cp) = copy_proposal_m(&hist, 3, 12, max_copy);
+        copies.push(cp);
+        cmatch.push(m);
+        let t0 = Instant::now();
+        e.ingest_pending()?;
+        let t1 = Instant::now();
+        let (d, cf) = e.draft_conf(cur)?;
+        let t2 = Instant::now();
+        drafts.push(d.to_vec());
+        confs.push(cf.to_vec());
+        let am = e.forward(&[cur], false, true)?;
+        tp.push(t2.elapsed().as_secs_f64() * 1e3);
+        if top2 { let t = e.top2(1)?; margins.push((t[0][0] - t[0][1]) as f64); }
+        ti.push((t1 - t0).as_secs_f64() * 1e3);
+        td.push((t2 - t1).as_secs_f64() * 1e3);
+        cur = am[0];
+    }
+    let js = |v: &Vec<i32>| format!("[{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+    let jf = |v: &Vec<f64>| format!("[{}]", v.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(","));
+    let jl = |v: &Vec<Vec<i32>>| format!("[{}]", v.iter().map(js).collect::<Vec<_>>().join(","));
+    let jc = |v: &Vec<Vec<f32>>| format!("[{}]", v.iter().map(|r| format!("[{}]", r.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(","));
+    let s = format!("{{\"margin\":{},\"conf\":{},\"prompt\":{},\"out\":{},\"drafts\":{},\"copies\":{},\"copy_match\":{},\"t_plain_ms\":{},\"t_draft_ms\":{},\"t_ingest1_ms\":{}}}",
+        jf(&margins), jc(&confs), js(&prompt.to_vec()), js(&out), jl(&drafts), jl(&copies), js(&cmatch.iter().map(|&x| x as i32).collect()), jf(&tp), jf(&td), jf(&ti));
+    std::fs::write(path, s).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Host wall costs of the round building blocks after prefilling `prompt` (the quantities the controller pays):
+/// verify(T) + commit(c) for T = 1..=64, a plain step, a draft, and ingest of p pending tokens. Text report, one `COST key value_ms` per line.
+pub fn cost_profile(e: &mut Engine, prompt: &[i32]) -> Result<String, String> {
+    use std::time::Instant;
+    let mut r = String::new();
+    let mut cur = e.prefill_drafting(prompt)?;
+    let med = |mut v: Vec<f64>| { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[v.len() / 2] };
+    for _ in 0..6 { cur = e.forward(&[cur], false, true)?[0]; }
+    e.ingest_pending()?;
+    let mut v = vec![];
+    for _ in 0..24 { let t = Instant::now(); cur = e.forward(&[cur], false, true)?[0]; v.push(t.elapsed().as_secs_f64() * 1e3); }
+    r += &format!("COST plain {:.3}\n", med(v));
+    e.ingest_pending()?;
+    let mut v = vec![];
+    for _ in 0..16 { let t = Instant::now(); e.draft(cur)?; v.push(t.elapsed().as_secs_f64() * 1e3); }
+    r += &format!("COST draft {:.3}\n", med(v));
+    for &p in &[1usize, 2, 4, 8, 16, 32, 64, 128] {
+        let mut v = vec![];
+        for _ in 0..5 {
+            for _ in 0..p { cur = e.forward(&[cur], false, true)?[0]; }
+            let t = Instant::now(); e.ingest_pending()?; v.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        r += &format!("COST ingest{p} {:.3}\n", med(v));
+    }
+    let toks: Vec<i32> = prompt.iter().rev().take(64).rev().cloned().collect();
+    for t in 2..=64usize {
+        if t > e.max_tokens { break; }
+        let ids: Vec<i32> = (0..t).map(|j| if j == 0 { cur } else { toks[j % toks.len()] }).collect();
+        let (mut vv, mut vc) = (vec![], vec![]);
+        for _ in 0..7 {
+            let t0 = Instant::now();
+            e.verify(&ids)?;
+            let t1 = Instant::now();
+            e.commit(1)?;
+            vv.push((t1 - t0).as_secs_f64() * 1e3); vc.push(t1.elapsed().as_secs_f64() * 1e3);
+            e.discard_pending();
+        }
+        r += &format!("COST verify{t} {:.3}\nCOST commit{t} {:.3}\n", med(vv), med(vc));
+    }
     Ok(r)
 }

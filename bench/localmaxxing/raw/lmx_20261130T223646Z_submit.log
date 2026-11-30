@@ -1,0 +1,192 @@
+{
+  "adminNotes": null,
+  "batchSize": 1,
+  "contextLength": 4096,
+  "createdAt": "2026-11-30T22:37:06.476Z",
+  "engine": {
+    "backend": "xpu",
+    "createdAt": "2026-11-30T22:37:06.134Z",
+    "engineBuild": null,
+    "engineCommit": null,
+    "engineName": "custom",
+    "engineRepository": null,
+    "engineVersion": "XeInkling hybrid adaptive-scheduler exact-verify",
+    "id": "cmx3ulot2001rpc01sudxboab",
+    "quantization": "INT3-INT4-MXFP8",
+    "updatedAt": "2026-11-30T22:37:06.134Z"
+  },
+  "engineFlags": {
+    "attentionBackend": null,
+    "benchmarkRunId": "cmx3ulp2m001wpc01sgrte91m",
+    "chunkedPrefill": null,
+    "commandSnippet": "# Remote endpoint: http://127.0.0.1:8080  servedModel: Inkling-2-Mini",
+    "concurrency": 1,
+    "contBatching": null,
+    "cpuLayers": null,
+    "cpuOffloadGb": null,
+    "createdAt": "2026-11-30T22:37:06.476Z",
+    "engineQuant": null,
+    "extraFlags": null,
+    "flashAttn": null,
+    "gpuLayers": null,
+    "gpuMemUtil": null,
+    "id": "cmx3ulp2n001xpc014fi7ebns",
+    "kvCacheDtype": null,
+    "kvCacheSizeMb": null,
+    "maxRunningSeqs": null,
+    "minP": null,
+    "mirostat": null,
+    "mtpDraftLayers": null,
+    "mtpEnabled": false,
+    "numParallel": null,
+    "pipelineParallel": null,
+    "prefillChunkSize": null,
+    "prefixCaching": null,
+    "repeatPenalty": null,
+    "ropeScale": null,
+    "ropeScaling": null,
+    "schedulerDelayFactor": null,
+    "sglangQuant": null,
+    "specAcceptanceRate": 0.7583,
+    "specAcceptedTokens": 182,
+    "specDecoding": true,
+    "specDraftModel": null,
+    "specDraftTokens": 240,
+    "specDraftTp": null,
+    "specDraftWindowSize": null,
+    "specMeanAcceptedLength": null,
+    "specMethod": null,
+    "specModel": null,
+    "specNgramSize": null,
+    "specNumTokens": null,
+    "splitMode": null,
+    "temperature": null,
+    "tensorParallel": null,
+    "topK": null,
+    "topP": null,
+    "yarnExtFactor": null
+  },
+  "engineId": "cmx3ulot2001rpc01sudxboab",
+  "engineTimingsRaw": {
+    "timings": {
+      "draft_n": 240,
+      "draft_n_accepted": 186,
+      "predicted_ms": 1516.534027,
+      "predicted_n": 256,
+      "predicted_per_second": 168.1465733442459,
+      "prompt_ms": 229.894295,
+      "prompt_n": 232,
+      "prompt_per_second": 1009.159448693583
+    },
+    "usage": {
+      "completion_tokens": 256,
+      "prompt_tokens": 232,
+      "total_tokens": 488,
+      "xi_spec": {
+        "accepted_tokens": 186,
+        "copy": {
+          "accepted": 5,
+          "draft": 5,
+          "rounds": 2
+        },
+        "draft_tokens": 240,
+        "dspark": {
+          "accepted": 181,
+          "draft": 235,
+          "rounds": 52
+        },
+        "plain_rounds": 15,
+        "scheduler": "new"
+      }
+    }
+  },
+  "gpuPowerWatts": [],
+  "hardware": {
+    "chipFamily": null,
+    "chipVariant": null,
+    "chipVendor": null,
+    "cpu": "Intel Core i7-8700",
+    "createdAt": "2026-11-30T08:13:41.851Z",
+    "gpuCount": 1,
+    "gpuName": "Intel Arc Pro B60",
+    "gpuSlots": [],
+    "hwClass": "DISCRETE_GPU",
+    "id": "cmx2zrcd700m0ny019ikesyn3",
+    "isHeterogeneousGpu": false,
+    "npuTops": null,
+    "os": "Ubuntu 26.04",
+    "powerWatts": null,
+    "ramGb": 64,
+    "unifiedMemoryGb": null,
+    "updatedAt": "2026-11-30T08:13:41.851Z",
+    "vramGb": 24
+  },
+  "hardwareCost": [
+    {
+      "component": "Intel Arc Pro B60",
+      "condition": "NEW",
+      "currency": "JPY",
+      "price": 160000
+    }
+  ],
+  "hardwareId": "cmx2zrcd700m0ny019ikesyn3",
+  "id": "cmx3ulp2m001wpc01sgrte91m",
+  "lastEditedAt": null,
+  "model": {
+    "activeParams": null,
+    "architecture": "inkling2_loop",
+    "baseModelId": null,
+    "createdAt": "2026-11-21T02:47:57.479Z",
+    "description": "Model synced from HuggingFace Hub",
+    "displayName": "Inkling-2-Mini",
+    "family": "Opt",
+    "hfId": "thinkingmachines/Inkling-2-Mini",
+    "hfRepoId": "6afb9f510fb9a883000fc9f5",
+    "hfUrl": "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+    "id": "cmwpt5rtz085mmi01nzuy2x2v",
+    "isMoE": true,
+    "lastSyncedAt": "2026-11-30T22:37:06.236Z",
+    "license": "apache-2.0",
+    "modalities": "[]",
+    "organization": "thinkingmachines",
+    "params": 26,
+    "pipelineTag": "image-text-to-text",
+    "tags": "[\"transformers\",\"safetensors\",\"inkling2_loop\",\"image-text-to-text\",\"conversational\",\"moe\",\"license:apache-2.0\",\"eval-results\",\"endpoints_compatible\",\"8-bit\",\"modelopt\",\"region:us\"]",
+    "updatedAt": "2026-11-30T22:37:06.239Z"
+  },
+  "modelId": "cmwpt5rtz085mmi01nzuy2x2v",
+  "modelRevision": "main",
+  "notes": "Single Intel Arc Pro B60 (bought new, JPY 160,000). Custom engine XeInkling, greedy decoding with speculative decoding: prompt-lookup copy proposals and the DSpark draft model, chosen per round by an adaptive scheduler (expected committed tokens per second from measured verify costs, per-context acceptance statistics, drafter confidence to set the verified length). The target model verifies every token in an exact mode (bit-for-bit the arithmetic of single-token decoding, checked incl. KV / state / routing), so the output is identical to plain greedy decoding of the same engine. Weights: attention INT4, experts INT3 (layers 0-19) / MXFP8, dense FP8. lmx remote mode, canonical prompt code-v1, timings = server wall clock.",
+  "outputSample": "```python\n#!/usr/bin/env python3\n\"\"\"logtally - per-service log record tallies and latency percentiles.\"\"\"\nimport argparse\nimport json\nimport sys\nfrom datetime import datetime, timezone\n\nLEVELS = (\"DEBUG\", \"INFO\", \"WARN\", \"ERROR\")\n\ndef parse_ts(s):\n    # Accepts ISO-8601 with or without timezone; naive values are treated as UTC.\n    if not isinstance(s, str):\n        return None\n    t = s.strip()\n    if t.endswith(\"Z\"):\n        t = t[:-1] + \"+00:00\"\n    try:\n        dt = datetime.fromisoformat(t)\n    except ValueError:\n        return None\n    if dt.tzinfo is None:\n        dt = dt.replace(tzinfo=timezone.utc)\n    return dt\n\ndef percentile(sorted_vals, p):\n    # Nearest-rank / linear interpolation on sorted data.\n    if not sorted_vals:\n        return None\n    if len",
+  "outputSha256": "8a7f5638cbe30e88e6aca940ec52024f24013432a30eb97f365c3d3952abf9da",
+  "outputTokens": 256,
+  "peakVramGb": 17.1,
+  "prefillTokens": 0,
+  "promptSample": "[LocalMaxxing cache-bust nonce: 7bf8590115f9dea3a5cdd284ee86eb8d]\nImplement a small command-line tool in Python called `logtally`.\n\nRequirements:\n- It reads newline-delimited JSON log records from stdin. Each record has `ts` (ISO-8601 string), `level` (one of DEBUG, INFO, WARN, ERROR), `service` (string), and optional `latency_ms` (number).\n- It prints, per service, the count of records by level and the p50 and p95 of `latency_ms` (ignore records without latency).\n- Malformed lines must be counted and reported at the end, never crash the program.\n- Support a `--since \u003cISO timestamp\u003e` flag that drops earlier records.\n- Use only the standard library.\n\nAfter the code, explain in two or three sentences how you computed percentiles and why you chose that method, then list three edge cases a unit test suite should cover.",
+  "promptSha256": "a737db738bd4e37881d1737f8dc51cae0295eff9ece6551d39826ce8ed43a690",
+  "promptTokens": 231,
+  "status": "APPROVED",
+  "submittedWith": "lmx dev speed-test submit",
+  "suspiciousReason": null,
+  "tokSOut": 162,
+  "tokSPrefill": 1001.9,
+  "tokSTotal": 268.9,
+  "totalPowerWatts": null,
+  "ttftMs": 230.57,
+  "updatedAt": "2026-11-30T22:37:06.476Z",
+  "user": {
+    "id": "cmx2zkj3300ltny01ssp40nue",
+    "username": "shi3z",
+    "verified": true
+  },
+  "verificationIssues": [],
+  "verifiedRun": true
+}
+[localmaxxing] speed_test_submitted
+  endpoint: /api/speed-tests
+  status: APPROVED
+  id: cmx3ulp2m001wpc01sgrte91m
+  createdAt: 2026-11-30T22:37:06.476Z
+[localmaxxing] verified_run
+  verified: true
+  summary: Verified run: yes

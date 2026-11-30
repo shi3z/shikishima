@@ -73,6 +73,49 @@ fn main() {
         println!("    T={k:2}: |d top1| row 0 (same input state): {} (bit-identical rows {exact0}) | rows 1.. : {} | argmax flips {flips} | T=k pass bit-reproducible {det}", stats(&d0), stats(&dr));
     }
 
+    if sec.contains('5') {
+        // 5. state after a hybrid run (scheduler from XI_SCHED, default new) vs the same tokens fed by T = 1 steps: K / V of every slot at every
+        // position still held, conv state of every slot, routing of every (layer, pass, position) visit, and the next row (top-1 / top-2)
+        let snap_all = |e: &mut Engine, pos: usize| -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+            let (mut k, mut v, mut c) = (vec![], vec![], vec![]);
+            for s in 0..NSLOT {
+                let (l, _) = slot_layer(s);
+                let cap = if is_local(l) { RING } else { 4096 };
+                for q in pos.saturating_sub(cap)..pos { let o = (q % cap) * KVD; k.extend(e.diag_copy(1, s, o, KVD).unwrap()); v.extend(e.diag_copy(2, s, o, KVD).unwrap()); }
+                c.extend(e.diag_copy(3, s, 0, 3 * (2 * KVD + 2 * 2304)).unwrap());
+            }
+            (k, v, c)
+        };
+        let routes = |e: &mut Engine, pos: usize| -> Vec<Option<[i32; 8]>> {
+            (0..NSLOT).flat_map(|s| { let (l, ps) = slot_layer(s); (l0..pos).map(move |q| (l, ps, q)) }).collect::<Vec<_>>().into_iter().map(|(l, ps, q)| e.diag_route(l, ps, q as i32)).collect()
+        };
+        e.reset(); e.diag_route_clear();
+        let (h, _st, hs) = generate_hybrid(&mut e, &ids, n, 8, 63, true).unwrap();
+        let pos_h = e.pos();
+        let probe_tok = ids[0]; // the same arbitrary next input for both states
+        let (kh, vh, ch) = snap_all(&mut e, pos_h);
+        let rh = routes(&mut e, pos_h);
+        let _ = e.forward(&[probe_tok], false, true).unwrap();
+        let nh = e.top2(1).unwrap()[0];
+        e.reset(); e.diag_route_clear();
+        // plain greedy chain over the same positions (the last hybrid round may commit past n: h is truncated, the chain is not)
+        let mut cur = e.prefill(&ids).unwrap();
+        let fed = pos_h - l0;
+        let mut chain = vec![];
+        for _ in 0..fed { chain.push(cur); cur = e.forward(&[cur], false, true).unwrap()[0]; if e.pending() > 128 { e.discard_pending(); } }
+        let same_prefix = chain.iter().zip(&h).all(|(a, b)| a == b);
+        let pos_p = e.pos();
+        let (kp, vp, cp) = snap_all(&mut e, pos_p);
+        let rp = routes(&mut e, pos_h);
+        let _ = e.forward(&[probe_tok], false, true).unwrap();
+        let np_ = e.top2(1).unwrap()[0];
+        let neq = |x: &[f32], y: &[f32]| x.iter().zip(y).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+        let rsame = rh.iter().zip(&rp).filter(|(a, b)| a.is_some() && a == b).count();
+        println!("[5] hybrid ({} rounds: plain {} copy {} dspark {}, output == plain: {}, == plain chain fed: {}) then state vs T=1 steps over the same {} positions:",
+            hs.plain.rounds + hs.copy.rounds + hs.dspark.rounds, hs.plain.rounds, hs.copy.rounds, hs.dspark.rounds, h == p, same_prefix, fed);
+        println!("    K values differing {} of {} | V {} of {} | conv state {} of {} | routing visits identical {} of {} | next row top1 {:?} vs {:?} (bit-identical {})",
+            neq(&kh, &kp), kh.len(), neq(&vh, &vp), vh.len(), neq(&ch, &cp), ch.len(), rsame, rh.len(), nh[0], np_[0], nh[0].to_bits() == np_[0].to_bits() && nh[1].to_bits() == np_[1].to_bits());
+    }
     if !sec.contains('3') && !sec.contains('4') { return; }
     // 3. state drift: M plain tokens fed as T = 8 blocks
     let blk: usize = std::env::var("XI_DIV_BLK").ok().and_then(|v| v.parse().ok()).unwrap_or(8);

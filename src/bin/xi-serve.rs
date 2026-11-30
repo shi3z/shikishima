@@ -82,7 +82,8 @@ fn chat(srv: &mut Srv, s: &mut TcpStream, body: &str) {
     };
     let out: Vec<u32> = if spec {
         let mut stopped = false;
-        let r = xeinkling::spec::generate_hybrid_cb(e, &ids, max_new, 8, 31, true, &mut |o: &[i32]| {
+        let max_copy: usize = std::env::var("XI_MAX_COPY").ok().and_then(|v| v.parse().ok()).unwrap_or(63);
+        let r = xeinkling::spec::generate_hybrid_cb(e, &ids, max_new, 8, max_copy, true, &mut |o: &[i32]| {
             let cut = o.iter().position(|t| stop.contains(t));
             let toks: Vec<u32> = o[..cut.unwrap_or(o.len())].iter().map(|&x| x as u32).collect();
             if stream { emit(s, &toks, &mut emitted); }
@@ -98,7 +99,7 @@ fn chat(srv: &mut Srv, s: &mut TcpStream, body: &str) {
         spec_stats = serde_json::json!({"draft_tokens": drafted, "accepted_tokens": accepted,
             "copy": {"rounds": hs.copy_diag.rounds, "draft": hs.copy_diag.k_sum, "accepted": hs.copy_diag.acc_sum},
             "dspark": {"rounds": hs.dspark_diag.rounds, "draft": hs.dspark_diag.k_sum, "accepted": hs.dspark_diag.acc_sum},
-            "plain_rounds": hs.plain.rounds});
+            "plain_rounds": hs.plain.rounds, "scheduler": std::env::var("XI_SCHED").unwrap_or("new".into())});
         eprintln!("xi-serve spec: {}", spec_stats);
         o[..cut.unwrap_or(o.len())].iter().map(|&x| x as u32).collect()
     } else {

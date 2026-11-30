@@ -356,3 +356,102 @@ Controller / router fusion: -10 % at T = 2, -4 % at T = 8. Cost of exactness (no
 | r3 exact verify (identical on 7 of 7, every mode) | 108.0 | 170.9 | 157.6 | 179.2 | 195.1 |
 
 The hybrid controller does not always pick the best source (std: copy only 212.9 > hybrid 195.1; code: DSpark only 158.0 > hybrid 144.7): next target.
+
+## 28. Adaptive speculative scheduler (Plain / Copy / DSpark per round)
+
+Code: `src/sched.rs` (policy), `src/spec.rs` (`generate_hybrid_pol`: one executor for every policy, `RoundRec` per-round log via
+`XI_ROUND_LOG`, `oracle_trace`, `cost_profile`), `src/bin/xi-sim.rs` (offline replay of the same policy code on oracle traces),
+`kernels/xik.cpp` (`xik_draft_conf`: drafter top-1 probability per proposal from the existing two-stage argmax, tokens unchanged;
+`xik_set_top2`: the target's top-1 / top-2 logits per row). Data and scripts: `bench/sched/` (README there). Prompt set: the 6 tasks,
+llamaperf standard-1 (std), LocalMaxxing canonical reasoning-v1 / code-v1 (fixed nonce) = tuning set; h_sqlfix, h_summary, h_csv, h_jp =
+held out (written after the tuning set was fixed, never used to tune). No prompt is identified by the scheduler.
+
+**Phase 1: where the old controller lost (measured round logs, `bench/sched/runs/old/*.rounds`, `rounds.py`).** A round is "losing" when
+its committed tokens per second are below the plain step's. std: 10 DSpark rounds at 90 tok/s (7 losing, -71 ms) between copy runs, and
+copy windows trimmed to K = 7 / 12 / 15 after one failed short-match copy had lowered the single global copy acceptance rate (copy-only,
+without DSpark, never lowered it: 212.9 vs 195.1). history: 11 DSpark rounds at 46 tok/s (-159 ms). reasoning-v1: 18 of 35 DSpark rounds
+losing (-260 ms). code: DSpark rounds 185 tok/s in hybrid vs 202 in DSpark-only, short-match copies at 88 tok/s. The decision overhead
+(copy search + policy) is 0.1-1.8 ms per 256 tokens: not a factor. Verify(T) + commit of real proposals, in plain steps: T = 2 1.34,
+4 1.81, 8 2.55, 16 3.73, 32 6.76; draft + ingest 0.52 (medians over all logged rounds; the cost profile with arbitrary tokens is 5-20 %
+higher: more distinct experts).
+
+**Predictors available before a candidate is generated (oracle traces, `xi-run --oracle`: at every position of the plain output the 7
+DSpark proposals with probabilities, the copy proposal and its suffix-match length, the target margin).**
+- Copy acceptance vs suffix-match length (tuning set): match 3: P(acc >= 1) 0.61, mean 3.3; match >= 12: 0.98, mean 28. It also varies
+  by prompt for short matches (match 3: history 0.89, prose 0.38, code_v1 0.25), so it is learned online per bucket.
+- DSpark acceptance is bursty: after a round with acc <= 1 the next averages 1.1, after acc >= 3 about 5 (of 7); the low state persists
+  (mean 2.1 even 32 tokens later).
+- Drafter top-1 probability: P(proposal accepted | previous accepted) 0.11-0.23 below 0.4, 0.37-0.53 at 0.4-0.8, 0.70 at 0.8-0.9, 0.97
+  above 0.9 (the drafter is over-confident in the middle range).
+- Target top-1 / top-2 logit margin (mean of the last 4 rows): < 4: DSpark accepts ~1 of 7, >= 7: ~5. Mean margin per prompt: prose 3.5,
+  h_jp 4.8, reasoning 5.8, code 9.5, std 10.7. The top-2 kernel adds no measurable time to a step (9.364 vs 9.365 ms).
+
+**Scheduler** (`src/sched.rs`, defaults): expected committed tokens per second per action, costs from the measured table scaled online
+per width class. Copy: survival curve P(acc >= j) per suffix-match bucket (3 / 4 / 5 / 6-8 / 9-11 / >= 12) at checkpoints 1..64 from
+censored rounds (posterior mean, priors pooled from the tuning traces), K <= 63 maximising E[1 + acc] / cost(K + 1). DSpark: drafted while
+its realised speed (EMA, relative to plain) is above 0.9; otherwise one probe per 8 committed tokens, per 2 where the margin is >= 8, none
+where it is < 5, the gap doubling after each losing probe (up to 4x). After drafting, K in 0..7 from the calibrated drafter probabilities
+(0 = the draft is dropped and the bonus token runs as a plain step): a bad draft costs the draft (0.52 plain steps), not a wide verify.
+The calibration and all estimates are updated online from every round.
+
+**Online learning variants** (simulated on the 13 traces, 8 seeds, `bench/sched/sim_final.txt`; geo-mean, model estimate; then measured
+on the GPU, all 13 prompts geo-mean): final (posterior means per context, gap gate, confidence trimming) sim 168.4 / measured 168.2;
+no context (one copy curve) 150.7 / 152.5; Thompson sampling of the copy curves 166.6 / -; contextual bandit (Thompson sampling of copy
+curves and of the DSpark net gain) 160.7 / 160.3; no confidence trimming (verify all 7) 160.8 / 160.0; no margin feature 166.8 / 166.7;
+Thompson-sampled gate on the DSpark net gain alone (`XI_SCHED_GATE=ts`, no gap probes) 147.8 / -. Thompson sampling loses because its random draws send rounds to the
+worse source in short requests (256 tokens leave no time to amortise exploration); the context (suffix-match bucket) is the largest single
+gain; the margin feature changes code +4 %, reasoning +9 %, jsonl -5 % (net +0.9 %).
+
+**Results (measured, decode-only median of 3 runs after a warm-up, 256 tokens; Plain = T = 1 greedy; all modes on build exp133):**
+
+| prompt | Plain | Copy-only old / new | DSpark-only old / new | Hybrid old | Hybrid new | ORACLE estimate (not measured) |
+|---|---|---|---|---|---|---|
+| code | 108.6 | 106.8 / 111.3 | 159.5 / 144.8 | 152.9 | **161.2** | 209.7 |
+| history | 108.4 | 117.6 / 117.2 | 102.8 / 88.1 | 107.4 | **111.1** | 148.8 |
+| prose | 108.3 | 106.4 / 107.1 | 104.3 / 106.2 | 103.1 | 105.4 | 128.4 |
+| repeat | 107.4 | 339.3 / 421.6 | 215.1 / 233.7 | 339.1 | **421.9** | 402.4 |
+| edit_py | 108.1 | 356.9 / 391.5 | 244.7 / 244.9 | 367.6 | **408.1** | 438.9 |
+| jsonl | 107.4 | 161.6 / 153.3 | 172.7 / 175.2 | 163.1 | **177.3** | 238.3 |
+| std (llamaperf standard-1) | 99.0 | 217.6 / 252.9 | 148.2 / 152.6 | 197.9 | **248.1** | 309.2 |
+| reasoning-v1 | 103.8 | 96.5 / 101.3 | 106.7 / 123.3 | 102.0 | **122.8** | 168.3 |
+| code-v1 | 104.8 | 99.8 / 88.1 | 151.2 / 179.2 | 147.3 | **177.8** | 220.8 |
+| h_sqlfix (held out) | 106.0 | 113.6 / 116.3 | 113.9 / 120.5 | 112.9 | **122.8** | 176.1 |
+| h_summary (held out) | 105.8 | 115.5 / 117.3 | 109.1 / 119.7 | 107.7 | **117.4** | 176.0 |
+| h_csv (held out) | 106.8 | 105.0 / 105.0 | 162.4 / 183.6 | 162.7 | **181.9** | 219.9 |
+| h_jp (held out) | 107.3 | 109.0 / 108.9 | 102.0 / 104.2 | 103.7 | 105.1 | 118.5 |
+| geo-mean 6 tasks | 108.0 | 172.3 / 181.2 | 158.0 / 154.5 | 180.4 | **196.5** | |
+| geo-mean all 13 | 106.3 | 140.4 / 144.9 | 139.6 / 145.1 | 150.9 | **168.2** | |
+
+Every generated token sequence of every mode and variant is identical to Plain (`bench/sched/final_table.md`). ORACLE: the
+hindsight-optimal round sequence (plain, copy or DSpark, each with the exact accepted length known in advance) under the measured cost
+model (`oracle.py`, `cost_real.log`): an upper bound for any scheduler with these kernels, not a measurement; repeat exceeds it because
+the cost model's T > 8 verify costs are pessimistic for that prompt.
+
+Targets: llamaperf standard-1 >= 200: 248.1 here, 244.6 with llamaperf-bench through xi-serve. Code >= 160: 161.2 (code), 177.8 (code-v1);
+200 on code is not reached: the oracle estimate for code is 210, and the measured scheduler closes 52 % of the gap between plain (108.6) and the
+oracle; more needs cheaper rounds (draft 0.52 plain steps, verify T = 8 2.55) or longer DSpark runs, not a better choice. Reasoning
+and prose not below plain: reasoning-v1 +18 %, history +2.5 %, h_summary +11 %, h_sqlfix +16 %; **prose -2.7 % and h_jp -2.0 % (not met)**:
+there DSpark accepts 0.3-0.8 tokens of 7 on average and copies rarely match; of the 23-26 speculative rounds per 256 tokens 16-18
+lose against a plain step, 88-128 ms in all (`rounds.py`), and no feature available before drafting separated the few good rounds from the bad ones well
+enough (the margin gate removed about half of the probe loss). DSpark-only with the new policy is worse than the old one on code
+(144.8 vs 159.5): its gate closes after K = 0 rounds (speed ratio 0.66); in the hybrid the copy rounds and the high-margin probes
+compensate (161.2).
+
+**Exactness.** All proposals are verified by the target (exact verify mode, section 27); the policy only changes which tokens are proposed
+and how many are verified. `xi-diverge` section 5 (`bench/sched/state/`): after a hybrid run with the new scheduler (code: 63 plain / 4
+copy / 36 DSpark rounds; std; reasoning-v1; h_sqlfix, whose last round commits past the 256th token), K and V of all 48 slots at every
+position (13-43 M values), the conv state of all slots, 12,240-12,432 routing visits and the next row's top-1 / top-2 logits are
+bit-identical to plain T = 1 steps over the same tokens. No activation is quantised in verify; the drafter's probabilities come from its
+own logits (proposals only).
+
+**LocalMaxxing** (`bench/localmaxxing`): llamaperf standard-1 run cmx2zvdag... updated to 244.56 tok/s (was 187.71); verified runs
+cmx3ulot9... reasoning-v1 110.8 (was 106.9) and cmx3ulp2m... code-v1 162.0 (was 146.0). lmx prepends a random nonce to every request,
+so its prompts differ from the fixed-nonce ones above.
+
+**Not adopted (measured or simulated, with the cause).** Net-gain trimming (E[committed] - cost / t_plain, draft as sunk cost): same as
+the ratio rule within noise (sim 168.5 vs 168.4). Net-gain gate with Thompson sampling alone: closes for long stretches after K = 0 rounds on code
+(sim 112). Margin bins as the main gate (`XI_SCHED_MARGIN=1`): code 151 / code-v1 161 in sim (bins learned from few rounds). Loss
+guard (stricter thresholds while the request's speculative net gain is negative): prose +0.5 %, code -3 % in sim. Extra margin for
+short-match copies (`XI_SCHED_CLOW`): within noise. Lower initial DSpark estimate: within noise. Earlier draft-cost reduction by
+stopping the 7 sequential draft-head steps early: at most 0.8 ms of the 4.9 ms draft (the three drafter layers and the head GEMV
+dominate), not tried.

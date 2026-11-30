@@ -1,0 +1,8 @@
+<|message_user|><|content_text|>Convert this CSV into a Markdown table, keeping every row and column in the same order, then add a final row with the column totals for the numeric columns.
+
+region,q1,q2,q3,q4
+north,120,135,150,160
+south,98,102,110,121
+east,143,139,151,149
+west,87,95,99,104
+central,110,118,127,133<|end_message|><|message_model|><|content_text|>

@@ -1,0 +1,1 @@
+<|message_user|><|content_text|>日本の四季それぞれの特徴と、季節ごとの代表的な行事や食べ物を説明してください。最後に、海外からの旅行者に一番おすすめの季節とその理由を述べてください。<|end_message|><|message_model|><|content_text|>

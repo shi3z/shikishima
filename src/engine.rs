@@ -136,6 +136,16 @@ impl Engine {
         }
         Ok(o)
     }
+    /// Compute the top-1 / top-2 logits of every row from now on (read with `top2`).
+    pub fn set_top2(&mut self, on: bool) { unsafe { ffi::xik_set_top2(self.ctx, on as _) } }
+    /// DSpark proposals with the drafter's top-1 probability of each (-1 when unavailable).
+    pub fn draft_conf(&mut self, anchor: i32) -> Result<([i32; 7], [f32; 7]), String> {
+        let (mut o, mut p) = ([0i32; 7], [0f32; 7]);
+        if unsafe { ffi::xik_draft_conf(self.ctx, anchor, o.as_mut_ptr(), p.as_mut_ptr()) } != 0 {
+            return Err(last_error());
+        }
+        Ok((o, p))
+    }
     /// Prefill that also feeds the drafter context.
     pub fn prefill_drafting(&mut self, ids: &[i32]) -> Result<i32, String> {
         let mut last = 0;

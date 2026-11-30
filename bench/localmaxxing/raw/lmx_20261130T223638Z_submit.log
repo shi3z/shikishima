@@ -1,0 +1,192 @@
+{
+  "adminNotes": null,
+  "batchSize": 1,
+  "contextLength": 4096,
+  "createdAt": "2026-11-30T22:37:06.141Z",
+  "engine": {
+    "backend": "xpu",
+    "createdAt": "2026-11-30T22:37:06.134Z",
+    "engineBuild": null,
+    "engineCommit": null,
+    "engineName": "custom",
+    "engineRepository": null,
+    "engineVersion": "XeInkling hybrid adaptive-scheduler exact-verify",
+    "id": "cmx3ulot2001rpc01sudxboab",
+    "quantization": "INT3-INT4-MXFP8",
+    "updatedAt": "2026-11-30T22:37:06.134Z"
+  },
+  "engineFlags": {
+    "attentionBackend": null,
+    "benchmarkRunId": "cmx3ulot9001tpc011itdr5yp",
+    "chunkedPrefill": null,
+    "commandSnippet": "# Remote endpoint: http://127.0.0.1:8080  servedModel: Inkling-2-Mini",
+    "concurrency": 1,
+    "contBatching": null,
+    "cpuLayers": null,
+    "cpuOffloadGb": null,
+    "createdAt": "2026-11-30T22:37:06.141Z",
+    "engineQuant": null,
+    "extraFlags": null,
+    "flashAttn": null,
+    "gpuLayers": null,
+    "gpuMemUtil": null,
+    "id": "cmx3ulot9001upc01zehclx0x",
+    "kvCacheDtype": null,
+    "kvCacheSizeMb": null,
+    "maxRunningSeqs": null,
+    "minP": null,
+    "mirostat": null,
+    "mtpDraftLayers": null,
+    "mtpEnabled": false,
+    "numParallel": null,
+    "pipelineParallel": null,
+    "prefillChunkSize": null,
+    "prefixCaching": null,
+    "repeatPenalty": null,
+    "ropeScale": null,
+    "ropeScaling": null,
+    "schedulerDelayFactor": null,
+    "sglangQuant": null,
+    "specAcceptanceRate": 0.5398,
+    "specAcceptedTokens": 95,
+    "specDecoding": true,
+    "specDraftModel": null,
+    "specDraftTokens": 176,
+    "specDraftTp": null,
+    "specDraftWindowSize": null,
+    "specMeanAcceptedLength": null,
+    "specMethod": null,
+    "specModel": null,
+    "specNgramSize": null,
+    "specNumTokens": null,
+    "splitMode": null,
+    "temperature": null,
+    "tensorParallel": null,
+    "topK": null,
+    "topP": null,
+    "yarnExtFactor": null
+  },
+  "engineId": "cmx3ulot2001rpc01sudxboab",
+  "engineTimingsRaw": {
+    "timings": {
+      "draft_n": 148,
+      "draft_n_accepted": 81,
+      "predicted_ms": 2302.276795,
+      "predicted_n": 256,
+      "predicted_per_second": 110.7599227659331,
+      "prompt_ms": 309.460779,
+      "prompt_n": 283,
+      "prompt_per_second": 914.4939171758499
+    },
+    "usage": {
+      "completion_tokens": 256,
+      "prompt_tokens": 283,
+      "total_tokens": 539,
+      "xi_spec": {
+        "accepted_tokens": 81,
+        "copy": {
+          "accepted": 5,
+          "draft": 25,
+          "rounds": 9
+        },
+        "draft_tokens": 148,
+        "dspark": {
+          "accepted": 76,
+          "draft": 123,
+          "rounds": 40
+        },
+        "plain_rounds": 125,
+        "scheduler": "new"
+      }
+    }
+  },
+  "gpuPowerWatts": [],
+  "hardware": {
+    "chipFamily": null,
+    "chipVariant": null,
+    "chipVendor": null,
+    "cpu": "Intel Core i7-8700",
+    "createdAt": "2026-11-30T08:13:41.851Z",
+    "gpuCount": 1,
+    "gpuName": "Intel Arc Pro B60",
+    "gpuSlots": [],
+    "hwClass": "DISCRETE_GPU",
+    "id": "cmx2zrcd700m0ny019ikesyn3",
+    "isHeterogeneousGpu": false,
+    "npuTops": null,
+    "os": "Ubuntu 26.04",
+    "powerWatts": null,
+    "ramGb": 64,
+    "unifiedMemoryGb": null,
+    "updatedAt": "2026-11-30T08:13:41.851Z",
+    "vramGb": 24
+  },
+  "hardwareCost": [
+    {
+      "component": "Intel Arc Pro B60",
+      "condition": "NEW",
+      "currency": "JPY",
+      "price": 160000
+    }
+  ],
+  "hardwareId": "cmx2zrcd700m0ny019ikesyn3",
+  "id": "cmx3ulot9001tpc011itdr5yp",
+  "lastEditedAt": null,
+  "model": {
+    "activeParams": null,
+    "architecture": "inkling2_loop",
+    "baseModelId": null,
+    "createdAt": "2026-11-21T02:47:57.479Z",
+    "description": "Model synced from HuggingFace Hub",
+    "displayName": "Inkling-2-Mini",
+    "family": "Opt",
+    "hfId": "thinkingmachines/Inkling-2-Mini",
+    "hfRepoId": "6afb9f510fb9a883000fc9f5",
+    "hfUrl": "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+    "id": "cmwpt5rtz085mmi01nzuy2x2v",
+    "isMoE": true,
+    "lastSyncedAt": "2026-11-30T22:35:25.840Z",
+    "license": "apache-2.0",
+    "modalities": "[]",
+    "organization": "thinkingmachines",
+    "params": 26,
+    "pipelineTag": "image-text-to-text",
+    "tags": "[\"transformers\",\"safetensors\",\"inkling2_loop\",\"image-text-to-text\",\"conversational\",\"moe\",\"license:apache-2.0\",\"eval-results\",\"endpoints_compatible\",\"8-bit\",\"modelopt\",\"region:us\"]",
+    "updatedAt": "2026-11-30T22:35:25.845Z"
+  },
+  "modelId": "cmwpt5rtz085mmi01nzuy2x2v",
+  "modelRevision": "main",
+  "notes": "Single Intel Arc Pro B60 (bought new, JPY 160,000). Custom engine XeInkling, greedy decoding with speculative decoding: prompt-lookup copy proposals and the DSpark draft model, chosen per round by an adaptive scheduler (expected committed tokens per second from measured verify costs, per-context acceptance statistics, drafter confidence to set the verified length). The target model verifies every token in an exact mode (bit-for-bit the arithmetic of single-token decoding, checked incl. KV / state / routing), so the output is identical to plain greedy decoding of the same engine. Weights: attention INT4, experts INT3 (layers 0-19) / MXFP8, dense FP8. lmx remote mode, canonical prompt reasoning-v1, timings = server wall clock.",
+  "outputSample": "1. Budget check: 7 members × (18.50 + 23.75) = 7 × 42.25 = 295.75. Add the shared spool: 295.75 + 27.90 = 323.65. Remainder: 412 − 323.65 = 88.35. Batteries at 6.35 each: 88.35 ÷ 6.35 = 13.92..., so 13 batteries = 82.55, leaving 5.80.\n\n2. Alice is right about torque, Ben is right about speed — they're describing different effects. A larger wheel gives more torque at the ground (force × radius), but for a fixed motor speed, a larger wheel means more distance per revolution, so the robot moves faster. The tradeoff is torque vs. speed: bigger wheels trade acceleration/climbing ability for top speed. Gear ratio changes this: a higher gear ratio (more reduction) increases torque at the wheel but decreases speed; a lower ratio does the opposite. So wheel size and gear ratio both shift the torque/speed balance, and the two can be tuned together.\n\n3. First-time motor circuit test procedure:",
+  "outputSha256": "aac5ebc5f87687c2bb80c4593b27d37294361484628051ede3c93315b1c403b5",
+  "outputTokens": 256,
+  "peakVramGb": 17.1,
+  "prefillTokens": 0,
+  "promptSample": "[LocalMaxxing cache-bust nonce: 88111278fe8921204bd02105be4e5b36]\nYou are helping a small robotics club plan a weekend build. Work through each part carefully and show your reasoning.\n\n1. The club has 7 members and a budget of 412 dollars. A motor driver costs 18.50, a microcontroller 23.75, and each member wants one of each plus a shared 3D-printer spool at 27.90. After buying everything, they split the remainder evenly on batteries priced at 6.35 each. How many batteries can they buy in total, and how much money is left over?\n\n2. Two members disagree about wheel size. Alice says a larger wheel gives more torque at the ground; Ben says it gives more speed. Explain who is right, what tradeoff is actually involved, and how gear ratio changes the answer.\n\n3. Write a short, plain-English procedure (six to nine steps) for safely testing a new motor circuit for the first time, including what to check before applying power.\n\n4. Finally, propose one creative feature for the robot that would be unusual for a club project, and give two concrete risks with how you would mitigate each.\n\nAnswer all four parts in order with clear headings.",
+  "promptSha256": "9000edaadb16fc77ab78b39917245a03d4d7585c3ba770cb045a47a0e0683445",
+  "promptTokens": 283,
+  "status": "APPROVED",
+  "submittedWith": "lmx dev speed-test submit",
+  "suspiciousReason": null,
+  "tokSOut": 110.8,
+  "tokSPrefill": 910.5,
+  "tokSTotal": 206.3,
+  "totalPowerWatts": null,
+  "ttftMs": 311.21,
+  "updatedAt": "2026-11-30T22:37:06.141Z",
+  "user": {
+    "id": "cmx2zkj3300ltny01ssp40nue",
+    "username": "shi3z",
+    "verified": true
+  },
+  "verificationIssues": [],
+  "verifiedRun": true
+}
+[localmaxxing] speed_test_submitted
+  endpoint: /api/speed-tests
+  status: APPROVED
+  id: cmx3ulot9001tpc011itdr5yp
+  createdAt: 2026-11-30T22:37:06.141Z
+[localmaxxing] verified_run
+  summary: Verified run: yes
+  verified: true

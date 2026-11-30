@@ -1,0 +1,17 @@
+| prompt | plain | copy_old | dspark_old | copy_new | dspark_new | old | new | noctx | ts | notrim | nomargin | identical to plain | ORACLE estimate (not measured) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| code | 108.6 | 106.8 | 159.5 | 111.3 | 144.8 | 152.9 | 161.2 | 147.2 | 160.9 | 154.4 | 154.7 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 209.7 |
+| history | 108.4 | 117.6 | 102.8 | 117.2 | 88.1 | 107.4 | 111.1 | 106.4 | 111.2 | 107.1 | 113.6 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 148.8 |
+| prose | 108.3 | 106.4 | 104.3 | 107.1 | 106.2 | 103.1 | 105.4 | 91.0 | 103.0 | 103.4 | 104.5 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 128.4 |
+| repeat | 107.4 | 339.3 | 215.1 | 421.6 | 233.7 | 339.1 | 421.9 | 421.1 | 326.2 | 422.7 | 423.6 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 402.4 |
+| edit_py | 108.1 | 356.9 | 244.7 | 391.5 | 244.9 | 367.6 | 408.1 | 366.4 | 346.0 | 393.2 | 407.3 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 438.9 |
+| jsonl | 107.4 | 161.6 | 172.7 | 153.3 | 175.2 | 163.1 | 177.3 | 155.2 | 183.2 | 173.7 | 187.2 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 238.3 |
+| std | 99.0 | 217.6 | 148.2 | 252.9 | 152.6 | 197.9 | 248.1 | 230.7 | 239.2 | 240.3 | 249.2 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 309.2 |
+| reasoning_v1 | 103.8 | 96.5 | 106.7 | 101.3 | 123.3 | 102.0 | 122.8 | 109.3 | 119.3 | 108.3 | 112.7 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 168.3 |
+| code_v1 | 104.8 | 99.8 | 151.2 | 88.1 | 179.2 | 147.3 | 177.8 | 157.0 | 167.7 | 162.2 | 173.9 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 220.8 |
+| h_sqlfix | 106.0 | 113.6 | 113.9 | 116.3 | 120.5 | 112.9 | 122.8 | 105.8 | 113.0 | 117.7 | 122.3 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 176.1 |
+| h_summary | 105.8 | 115.5 | 109.1 | 117.3 | 119.7 | 107.7 | 117.4 | 108.8 | 114.6 | 109.5 | 117.4 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 176.0 |
+| h_csv | 106.8 | 105.0 | 162.4 | 105.0 | 183.6 | 162.7 | 181.9 | 178.9 | 186.3 | 165.4 | 173.6 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 219.9 |
+| h_jp | 107.3 | 109.0 | 102.0 | 108.9 | 104.2 | 103.7 | 105.1 | 86.4 | 104.8 | 101.5 | 106.4 | copy_old:yes dspark_old:yes copy_new:yes dspark_new:yes old:yes new:yes noctx:yes ts:yes notrim:yes nomargin:yes | 118.5 |
+geo-mean 6 tasks: plain 108.0, copy_old 172.3, dspark_old 158.0, copy_new 181.2, dspark_new 154.5, old 180.4, new 196.5, noctx 180.1, ts 183.5, notrim 191.5, nomargin 197.5
+geo-mean all 13: plain 106.3, copy_old 140.4, dspark_old 139.6, copy_new 144.9, dspark_new 145.1, old 150.9, new 168.2, noctx 152.5, ts 160.3, notrim 160.0, nomargin 166.7

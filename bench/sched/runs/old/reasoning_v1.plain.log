@@ -1,0 +1,2 @@
+load 10.2s
+plain 256 tok x3: median 89.96 min 89.79 max 90.07 tok/s (wall, prefill included) | decode-only median 103.83 | prefill 277 tok 380 ms

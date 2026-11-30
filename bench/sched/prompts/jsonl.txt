@@ -1,0 +1,4 @@
+Here is a JSONL file:
+{"id": 1, "name": "alpha", "status": "pending"}
+{"id": 2, "name": "beta", "status": "pending"}
+Set every status to done.

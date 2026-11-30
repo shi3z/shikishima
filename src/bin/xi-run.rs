@@ -390,6 +390,17 @@ fn main() {
         eprintln!("driver free {:.2} GiB of {:.2} GiB", g(m[6]), g(m[7]));
         return;
     }
+    if let Some(i) = a.iter().position(|x| x == "--oracle") {
+        // per-position DSpark / copy proposals along the plain greedy output (offline scheduler simulation and oracle bound)
+        let max_copy: usize = std::env::var("XI_MAX_COPY").ok().and_then(|v| v.parse().ok()).unwrap_or(63);
+        let o = xeinkling::spec::oracle_trace(&mut e, &ids, n, max_copy, &a[i + 1]).unwrap();
+        if let Ok(pth) = std::env::var("XI_DUMP_PLAIN") { std::fs::write(pth, o.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")).unwrap(); }
+        return;
+    }
+    if a.iter().any(|x| x == "--cost-profile") {
+        eprint!("{}", xeinkling::spec::cost_profile(&mut e, &ids).unwrap());
+        return;
+    }
     if let Some(i) = a.iter().position(|x| x == "--bench") {
         let reps: usize = a[i + 1].parse().unwrap();
         let spec = a.iter().any(|x| x == "--dspark" || x == "--hybrid");
@@ -403,7 +414,7 @@ fn main() {
             let t1 = Instant::now();
             let (toks, tpre) = if hybrid {
                 // XI_MAX_COPY=0: DSpark only; XI_NO_DSPARK=1: prompt copy only; XI_NEARTIE=tau: near-tie fallback (spec.rs)
-                let max_copy: usize = std::env::var("XI_MAX_COPY").ok().and_then(|v| v.parse().ok()).unwrap_or(31);
+                let max_copy: usize = std::env::var("XI_MAX_COPY").ok().and_then(|v| v.parse().ok()).unwrap_or(63);
                 let use_dspark = std::env::var("XI_NO_DSPARK").map(|v| v != "1").unwrap_or(true);
                 let (o, _st, hs) = xeinkling::spec::generate_hybrid(&mut e, &ids, n, blk, max_copy, use_dspark).unwrap();
                 if rep == reps {

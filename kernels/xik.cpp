@@ -163,7 +163,7 @@ struct xik_ctx {
   const uint16_t *d_fuse = nullptr, *d_norm = nullptr, *d_mask = nullptr, *mk_dfl = nullptr, *mk_hw = nullptr, *mk_hb = nullptr,
                  *mk_w1 = nullptr, *mk_rw = nullptr, *mk_rb = nullptr;
   uint16_t *foldW = nullptr, *foldB = nullptr;
-  int8_t *foldW8 = nullptr; float *foldS = nullptr; float *argv_ = nullptr; int32_t *argi_ = nullptr;  // XIK_MKQ: int8 copy of the draft-head fold weights (row scale), parallel argmax scratch
+  int8_t *foldW8 = nullptr; float *foldS = nullptr; float *argv_ = nullptr; int32_t *argi_ = nullptr; float *dconf = nullptr;  // XIK_MKQ: int8 copy of the draft-head fold weights (row scale), parallel argmax scratch
   float *d_alpha = nullptr;  // [4][4]
   float *dkc[3], *dvc[3];
   int dpos = 0;
@@ -6400,9 +6400,10 @@ void d_mk_logits8(xik_ctx *c, int i) {
     }
   });
 }
-// two-stage parallel argmax of dlg (lowest index among ties, as d_argmax)
+// two-stage parallel argmax of dlg (lowest index among ties, as d_argmax); also the softmax probability of the top token
+// (drafter confidence, dconf[i]: used by the scheduler to choose the verified draft length; the token choice is unchanged)
 void d_argmax2(xik_ctx *c, int i) {
-  const float *lg = c->dlg; int32_t *out = c->dtok + i;
+  const float *lg = c->dlg; int32_t *out = c->dtok + i; float *conf = c->dconf + i;
   float *pv = c->argv_; int32_t *pi = c->argi_;
   constexpr int NW = 64, WGS = 256;
   c->q.parallel_for(nd_range<1>((size_t)NW * WGS, WGS), [=](nd_item<1> it) {
@@ -6414,7 +6415,10 @@ void d_argmax2(xik_ctx *c, int i) {
     float m = reduce_over_group(g, best, maximum<float>());
     int cand = (best == m) ? bi : VOCAB_U;
     int idx = reduce_over_group(g, cand, minimum<int>());
-    if (l == 0) { pv[w] = m; pi[w] = idx; }
+    float se = 0.f;
+    for (int k = w * WGS + l; k < VOCAB_U; k += NW * WGS) se += sycl::exp(lg[k] - m);
+    se = reduce_over_group(g, se, plus<float>());
+    if (l == 0) { pv[w] = m; pi[w] = idx; pv[NW + w] = se; }
   });
   c->q.parallel_for(nd_range<1>(NW, NW), [=](nd_item<1> it) {
     int l = it.get_local_id(0);
@@ -6423,7 +6427,8 @@ void d_argmax2(xik_ctx *c, int i) {
     float m = reduce_over_group(g, v, maximum<float>());
     int cand = (v == m) ? k : VOCAB_U;
     int idx = reduce_over_group(g, cand, minimum<int>());
-    if (l == 0) out[0] = idx;
+    float s = reduce_over_group(g, pv[NW + l] * sycl::exp(v - m), plus<float>());
+    if (l == 0) { out[0] = idx; conf[0] = 1.f / s; }
   });
 }
 void d_argmax(xik_ctx *c, int i) {
@@ -6506,7 +6511,7 @@ void init_drafter(xik_ctx *c) {
       c->foldB = dalloc<uint16_t>(c, VOCAB);
       d_fold(c);
       if (mkq_on()) {
-        c->foldW8 = dalloc<int8_t>(c, (size_t)VOCAB * DRANK); c->foldS = dalloc<float>(c, VOCAB); c->argv_ = dalloc<float>(c, 64); c->argi_ = dalloc<int32_t>(c, 64);
+        c->foldW8 = dalloc<int8_t>(c, (size_t)VOCAB * DRANK); c->foldS = dalloc<float>(c, VOCAB); c->argv_ = dalloc<float>(c, 128); c->argi_ = dalloc<int32_t>(c, 64); c->dconf = dalloc<float>(c, 8);
         d_mk_quant(c); c->q.wait();
       }
       auto A2 = [&](size_t n) { return dalloc<float>(c, n); };
@@ -7657,7 +7662,9 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
 }  // namespace
 
 // near-tie diagnostics / fallback (XIK_TOP2=1): largest and second largest softcapped logit of every row (ties -> both equal), after k_softcap_argmax
-static bool top2_on() { static const bool on = getenv("XIK_TOP2") && atoi(getenv("XIK_TOP2")); return on; }
+static bool g_top2_req = false;  // xik_set_top2: the hybrid scheduler reads the top-1 / top-2 margin of every row (target confidence)
+static bool top2_on() { static const bool on = getenv("XIK_TOP2") && atoi(getenv("XIK_TOP2")); return on || g_top2_req; }
+extern "C" void xik_set_top2(xik_ctx *, int on) { g_top2_req = on != 0; }
 static void k_top2(xik_ctx *c, int rows) {
   if (!g_top2) g_top2 = sycl::malloc_device<float>((size_t)2 * c->max_tokens, c->q.q);
   const float *lg = c->logits; float *o = g_top2;
@@ -7891,7 +7898,7 @@ static int xik_ingest_pending_impl(xik_ctx *c) {
 }
 
 // Draft 7 tokens after `anchor` (the token the target has not processed yet).
-static int xik_draft_impl(xik_ctx *c, int32_t anchor, int32_t *out7) {
+static int xik_draft_impl(xik_ctx *c, int32_t anchor, int32_t *out7, float *conf7 = nullptr) {
   try {
     if (!c->has_dr) throw std::runtime_error("no drafter loaded");
     const int R = DB;
@@ -7947,6 +7954,10 @@ static int xik_draft_impl(xik_ctx *c, int32_t anchor, int32_t *out7) {
     for (int i = 0; i < DCNT; i++) {
       d_mk_state(c, i, 0);
       if (mkq_on()) { d_mk_logits8(c, i); d_argmax2(c, i); } else { d_mk_logits(c, i); d_argmax(c, i); }
+    }
+    if (conf7) {
+      if (mkq_on()) c->q.memcpy(conf7, c->dconf, DCNT * 4);
+      else for (int i = 0; i < DCNT; i++) conf7[i] = -1.f;
     }
     c->q.memcpy(out7, c->dtok, DCNT * 4).wait();
     return 0;
@@ -9024,4 +9035,6 @@ int xik_commit(xik_ctx *c, int n) { return mg_run(c, [=](xik_ctx *x) { return xi
 int xik_ingest_pending(xik_ctx *c) { return mg_run(c, [=](xik_ctx *x) { return xik_ingest_pending_impl(x); }); }
 void xik_discard_pending(xik_ctx *c) { mg_run(c, [=](xik_ctx *x) { xik_discard_pending_impl(x); return 0; }); }
 int xik_draft(xik_ctx *c, int32_t anchor, int32_t *out7) { return mg_run(c, [=](xik_ctx *x) { thread_local int32_t o2[8]; return xik_draft_impl(x, anchor, x == c ? out7 : o2); }); }
+// xik_draft plus the drafter's top-1 softmax probability of every proposed token (-1 when XIK_MKQ=0)
+int xik_draft_conf(xik_ctx *c, int32_t anchor, int32_t *out7, float *conf7) { return mg_run(c, [=](xik_ctx *x) { thread_local int32_t o2[8]; thread_local float f2[8]; return xik_draft_impl(x, anchor, x == c ? out7 : o2, x == c ? conf7 : f2); }); }
 }

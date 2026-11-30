@@ -1,0 +1,9 @@
+[1] plain T=1 run twice: tokens identical true | all top-1/top-2 logits bit-identical true
+    plain margins (top1 - top2, softcapped logits): n 255 mean 9.49488 p50 10.53909 p99 17.46962 max 18.20491
+    rows with margin <= 0.01: 0
+    rows with margin <= 0.03: 0
+    rows with margin <= 0.1: 1
+    rows with margin <= 0.3: 3
+[2] one T=k verify pass from the identical state reached by T=1 steps (rows vs the T=1 rows at the same positions)
+[5] hybrid (103 rounds: plain 63 copy 4 dspark 36, output == plain: true) then state vs T=1 steps over the same 256 positions:
+    K values differing 0 of 13467648 | V 0 of 13467648 | conv state 0 of 958464 | routing visits identical 12288 of 12288 | next row top1 28.884422 vs 28.884422 (bit-identical true)

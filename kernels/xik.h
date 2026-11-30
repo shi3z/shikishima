@@ -45,6 +45,8 @@ int xik_ingest_pending(xik_ctx *);
 int xik_pending(xik_ctx *);
 void xik_discard_pending(xik_ctx *);
 int xik_draft(xik_ctx *, int32_t anchor, int32_t *out7);
+int xik_draft_conf(xik_ctx *, int32_t anchor, int32_t *out7, float *conf7);
+void xik_set_top2(xik_ctx *, int on);
 
 /* Memory report, see xik.cpp (8 x uint64). */
 void xik_mem(xik_ctx *, uint64_t *out8);
