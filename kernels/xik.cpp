@@ -4693,6 +4693,8 @@ namespace {
 template <int R, int KSD = 12>
 static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
   const bool tm = getenv("XIK_W4TM") != nullptr;
+  static const bool pe_on = getenv("XIK_W4PE") && atoi(getenv("XIK_W4PE")) != 0;
+  const bool pe = pe_on;
   c->q.parallel_for(nd_range<1>((size_t)a.total_wg * KSD, KSD), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
     using namespace es;
     slm_init<KSD * 16 * R * 4>();
@@ -4745,6 +4747,112 @@ static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
           simd<sycl::half, 16> xh = xv;
           av.template select<8, 1>(8 * r) = xh.template bit_cast_view<int32_t>();
         }
+        simd<float, 16 * R> z = 0.f;
+        ag = xmx::dpas<8, R, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
+      }
+      simd<uint16_t, 32> sv16 = scur.template bit_cast_view<uint16_t>();
+      simd<uint16_t, 16> slo = sv16.template select<16, 2>(0);
+      simd<sycl::half, 16> sh = slo.template bit_cast_view<sycl::half>();
+      simd<float, 16> sf = sh;
+#pragma unroll
+      for (int r = 0; r < R; r++) acc.template select<16, 1>(16 * r) += ag.template select<16, 1>(16 * r) * sf;
+      if (g + 1 < per) { cur = nxt; scur = snx; }
+    }
+    slm_block_store<float, 16 * R>(tid * 16 * R * 4, acc);
+    barrier();
+    if (pe && R > 1) {
+      // parallel epilogue (XIK_W4PE): thread r sums token r's 16 outputs over the KSD partials in the same order j = 0..KSD-1 and stores them
+      if (tid < R && tid < nt) {
+        const int r = tid;
+        simd<float, 16> sum = slm_block_load<float, 16>(r * 16 * 4);
+        for (int j = 1; j < KSD; j++) sum += slm_block_load<float, 16>((j * 16 * R + r * 16) * 4);
+        if (sd.rnd) {
+          simd<uint32_t, 16> u = sum.template bit_cast_view<uint32_t>();
+          u += 0x7FFFu + ((u >> 16) & 1u); u &= 0xFFFF0000u;
+          sum = u.template bit_cast_view<float>();
+        }
+        if ((rb + 1) * 16 <= sd.rows) sum.copy_to(sd.Y + (size_t)(t0 + r) * sd.ldy + rb * 16);
+        else for (int i = 0; i < 16; i++) if (rb * 16 + i < sd.rows) sd.Y[(size_t)(t0 + r) * sd.ldy + rb * 16 + i] = sum[i];
+      }
+    } else
+    if (tid == 0) {
+      simd<float, 16 * R> sum = slm_block_load<float, 16 * R>(0);
+      for (int j = 1; j < KSD; j++) sum += slm_block_load<float, 16 * R>(j * 16 * R * 4);
+      if (sd.rnd) {
+        simd<uint32_t, 16 * R> u = sum.template bit_cast_view<uint32_t>();
+        u += 0x7FFFu + ((u >> 16) & 1u); u &= 0xFFFF0000u;
+        sum = u.template bit_cast_view<float>();
+      }
+#pragma unroll
+      for (int r = 0; r < R; r++)
+        if (r < nt) {
+          simd<float, 16> o = sum.template select<16, 1>(16 * r);
+          if ((rb + 1) * 16 <= sd.rows) o.copy_to(sd.Y + (size_t)(t0 + r) * sd.ldy + rb * 16);
+          else for (int i = 0; i < 16; i++) if (rb * 16 + i < sd.rows) sd.Y[(size_t)(t0 + r) * sd.ldy + rb * 16 + i] = o[i];  // rows padded to a multiple of 16
+        }
+    }
+  });
+}
+
+// T = 2..16 int4 GEMV reading the activations pre-converted to fp16 and tiled per (64-K group, 8 tokens) (XIK_W4X16): one 1 KB block per group for all
+// tokens of the tile instead of R x 4 loads of 64 B with conversion; the fp32 -> fp16 conversion is the same round-to-nearest (identical results).
+template <int R, int KSD = 12>
+static void w4z_rx(xik_ctx *c, const W4Args &a, const W4AuxArr &aux, int t0, int nt, int ntile) {
+  const bool tm = getenv("XIK_W4TM") != nullptr;
+  c->q.parallel_for(nd_range<1>((size_t)a.total_wg * KSD, KSD), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+    using namespace es;
+    slm_init<KSD * 16 * R * 4>();
+    const int wgi = (int)it.get_group(0), tid = (int)it.get_local_id(0);
+    // segment by constant indices (a dynamic index moves the argument struct to scratch and costs a chain of dependent loads at start)
+    W4Seg sd = a.s[0]; const int32_t *x16 = aux.v[0].aq;
+#pragma unroll
+    for (int i_ = 1; i_ < 8; i_++) if (i_ < a.n && wgi >= a.s[i_].wg0) { sd = a.s[i_]; x16 = aux.v[i_].aq; }
+    const int rb = wgi - sd.wg0, K = sd.K, ngrp = K / 64, per = ngrp / KSD, g0 = tid * per;
+    const int nrbw = sd.rows / 16;
+    const size_t wst = tm ? (size_t)nrbw * 128 : 128, sst = tm ? (size_t)nrbw * 16 : 16;  // tm: group-major layout [group][row block]
+    const uint32_t *wp = tm ? sd.W + ((size_t)g0 * nrbw + rb) * 128 : sd.W + ((size_t)rb * (K / 32) + (size_t)g0 * 2) * 64;
+    const uint32_t *sp = tm ? sd.SZ + ((size_t)g0 * nrbw + rb) * 16 : sd.SZ + ((size_t)rb * ngrp + g0) * 16;
+    simd<float, 16 * R> acc = 0.f;
+    simd<uint32_t, 128> cur, nxt;
+    cur.template select<64, 1>(0) = block_load<uint32_t, 64>(wp);
+    cur.template select<64, 1>(64) = block_load<uint32_t, 64>(wp + 64);
+    simd<uint32_t, 16> scur = block_load<uint32_t, 16>(sp);
+    for (int g = 0; g < per; g++) {
+      simd<uint32_t, 16> snx;
+      if (g + 1 < per) {
+        nxt.template select<64, 1>(0) = block_load<uint32_t, 64>(wp + (size_t)(g + 1) * wst);
+        nxt.template select<64, 1>(64) = block_load<uint32_t, 64>(wp + (size_t)(g + 1) * wst + 64);
+        snx = block_load<uint32_t, 16>(sp + (size_t)(g + 1) * sst);
+      }
+      simd<int32_t, 32 * R> xt;  // the tile's R tokens x 64 fp16 of group g0 + g (32 dwords per token)
+      {
+        const int32_t *xp = x16 + (((size_t)(g0 + g) * ntile + t0 / 8) * 8) * 32;
+#pragma unroll
+        for (int q = 0; q < R / 2 + (R == 1); q++) xt.template select<(R == 1 ? 32 : 64), 1>(64 * q) = block_load<int32_t, (R == 1 ? 32 : 64)>(xp + 64 * q);
+      }
+      simd<uint32_t, 16> zpair = (scur >> 16) * 0x10001u;  // (1024 + zero point) in both halves
+      simd<float, 16 * R> ag = 0.f;
+#pragma unroll
+      for (int t = 0; t < 4; t++) {
+        simd<uint32_t, 128> B;
+#pragma unroll
+        for (int h = 0; h < 2; h++) {
+          simd<uint32_t, 16> x = cur.template select<16, 1>(64 * (t / 2) + 16 * (2 * (t % 2) + h));
+#pragma unroll
+          for (int pp = 0; pp < 4; pp++) {
+            simd<uint32_t, 16> v = (pp == 0 ? x : (x >> (4 * pp))) & 0x000F000Fu;
+            B.template select<16, 1>(16 * (4 * h + pp)) = v | 0x64006400u;
+          }
+        }
+        simd<sycl::half, 256> bh = B.template bit_cast_view<sycl::half>();
+        simd<uint32_t, 128> Z;
+#pragma unroll
+        for (int i = 0; i < 8; i++) Z.template select<16, 1>(16 * i) = zpair;
+        bh -= Z.template bit_cast_view<sycl::half>();
+        simd<int32_t, 128> bi = bh.template bit_cast_view<int32_t>();
+        simd<int32_t, 8 * R> av;
+#pragma unroll
+        for (int r = 0; r < R; r++) av.template select<8, 1>(8 * r) = xt.template select<8, 1>(32 * r + 8 * t);
         simd<float, 16 * R> z = 0.f;
         ag = xmx::dpas<8, R, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
       }
@@ -5378,6 +5486,31 @@ static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
     }
     if (k23) { w4z_r1p<3>(c, a); return; }
     if (k30) { w4z_r1p<4>(c, a); return; }
+  }
+  static const bool w4x16 = getenv("XIK_W4X16") && atoi(getenv("XIK_W4X16")) != 0;
+  if (w4x16 && T > 1) {
+    thread_local int32_t *xb[4] = {nullptr, nullptr, nullptr, nullptr};
+    const int ntile = (T + 7) / 8;
+    if (!xb[0]) { const size_t mt = (size_t)std::max(64, c->max_tokens); for (int i = 0; i < 4; i++) xb[i] = sycl::malloc_device<int32_t>((size_t)48 * ((mt + 7) / 8) * 8 * 32, c->q.q); }
+    const float *seen[4] = {nullptr, nullptr, nullptr, nullptr}; int ns = 0; W4AuxArr aux;
+    for (int i = 0; i < a.n; i++) {
+      int k = -1; for (int j = 0; j < ns; j++) if (seen[j] == a.s[i].X) k = j;
+      if (k < 0) {
+        k = ns++; seen[k] = a.s[i].X;
+        const float *X = a.s[i].X; const int ldx = a.s[i].ldx, ngrp = a.s[i].K / 64; int32_t *o = xb[k];
+        sycl::half *oh = reinterpret_cast<sycl::half *>(o);
+        c->q.parallel_for(range<1>((size_t)ntile * 8 * ngrp * 64), [=](id<1> id) {
+          const size_t i2 = id[0]; const int e = (int)(i2 % 64); const size_t r2 = i2 / 64; const int g = (int)(r2 % ngrp), t = (int)(r2 / ngrp);
+          oh[(((size_t)g * ntile + t / 8) * 8 + t % 8) * 64 + e] = t < T ? sycl::half(X[(size_t)t * ldx + (size_t)g * 64 + e]) : sycl::half(0.f);
+        });
+      }
+      aux.v[i].aq = xb[k];
+    }
+    for (int t0 = 0; t0 < T; t0 += 8) {
+      const int n = std::min(8, T - t0);
+      if (n == 1) w4z_rx<1>(c, a, aux, t0, n, ntile); else if (n == 2) w4z_rx<2>(c, a, aux, t0, n, ntile); else if (n <= 4) w4z_rx<4>(c, a, aux, t0, n, ntile); else w4z_rx<8>(c, a, aux, t0, n, ntile);
+    }
+    return;
   }
   static const bool w4z8p = getenv("XIK_W4Z8P") && atoi(getenv("XIK_W4Z8P")) != 0;
   bool k23_ = true, k30_ = true; for (int i = 0; i < a.n; i++) { k23_ = k23_ && a.s[i].K == 2304; k30_ = k30_ && a.s[i].K == 3072; }
