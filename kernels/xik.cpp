@@ -13,6 +13,10 @@
 #include <sycl/ext/oneapi/backend/level_zero.hpp>
 #include <level_zero/ze_api.h>
 #include <cstdio>
+#include <functional>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <typeinfo>
 #include <cstdlib>
 #include <cstring>
@@ -31,9 +35,24 @@ namespace es = sycl::ext::intel::esimd;
 
 namespace {
 
+// ---- two-GPU mode (XIK_MGPU=1): both B60 in one SYCL context (host USM mailboxes visible to both); the second device is driven by a worker thread
+// (tl_dev = 1), so every thread_local buffer exists once per device.
+inline thread_local int tl_dev = 0;
+static bool mgpu_on() { static const bool v = getenv("XIK_MGPU") && atoi(getenv("XIK_MGPU")) != 0; return v; }
+static std::vector<sycl::device> &mg_devs() {
+  static std::vector<sycl::device> d = [] { std::vector<sycl::device> r; for (auto &x : sycl::device::get_devices(sycl::info::device_type::gpu)) if (x.get_backend() == sycl::backend::ext_oneapi_level_zero) r.push_back(x); return r; }();
+  return d;
+}
+static sycl::context &mg_ctx() { static sycl::context c(mg_devs()); return c; }
+static sycl::queue qw_make() {
+  sycl::property_list pl = getenv("XIK_PROFILE") ? sycl::property_list{sycl::property::queue::in_order{}, sycl::property::queue::enable_profiling{}} : sycl::property_list{sycl::property::queue::in_order{}};
+  if (!mgpu_on()) return sycl::queue{sycl::gpu_selector_v, pl};
+  if (mg_devs().size() < 2) throw std::runtime_error("XIK_MGPU=1 needs two Level Zero GPUs (ONEAPI_DEVICE_SELECTOR=level_zero:*)");
+  return sycl::queue{mg_ctx(), mg_devs()[tl_dev], pl};
+}
 // In-order queue wrapper: optionally keeps every kernel's event (GPU timestamps) under a phase tag.
 struct QW {
-  queue q{gpu_selector_v, getenv("XIK_PROFILE") ? property_list{property::queue::in_order{}, property::queue::enable_profiling{}} : property_list{property::queue::in_order{}}};
+  queue q = qw_make();
   bool rec = false;
   int tag = 0;
   std::vector<std::pair<int, event>> evs;
@@ -112,8 +131,13 @@ struct LayerW {
 
 }  // namespace
 
+struct MgBox { uint32_t *flag; float *data; };  // host USM: flag[role * 16] = sequence number, flag[48 + role] = timeouts; data[((parity * 2 + role) * TOPK + pair) * D]
 struct xik_ctx {
   QW q;
+  xik_ctx *peer = nullptr;  // two-GPU mode: the mirror context on the second device (driven by the worker thread)
+  int mg_role = -1;          // 0 / 1 in two-GPU mode
+  MgBox *mg = nullptr;  // shared host-memory mailboxes
+  uint32_t mg_seq = 0;
   int max_ctx = 0, max_tokens = 0;
   std::map<std::string, Buf> tensors;
   LayerW L[NLAYER];
@@ -376,21 +400,21 @@ void k_quant_fp8(xik_ctx *c, const uint16_t *raw, uint32_t *dst, float *scale, i
   });
 }
 
-static std::map<const void *, const float *> g_fp8_scale;  // weight tile pointer -> per-row scales (FP8 mode)
+static thread_local std::map<const void *, const float *> g_fp8_scale;  // weight tile pointer -> per-row scales (FP8 mode)
 // int4 (W4A16) copies of attention matrices (XIK_AW4): FP8 weight pointer -> {packed nibble tiles, per (16 rows, 64 K) group dword per lane: fp16 scale | fp16 (1024 + zero point) << 16}.
 // Used for T <= 16 (decode, verify); prefill keeps the FP8 copy.
 struct W4Alt { const uint32_t *w; const uint32_t *sz; size_t wb = 0, sb = 0; };
-static std::map<const void *, W4Alt> g_w4alt;
+static thread_local std::map<const void *, W4Alt> g_w4alt;
 // ---- cross-kernel L2 prefetch of routing-independent weights (XIK_PFX): the next kernel launched by a participating function takes (pointer, bytes) from
 // g_pf and every work-item issues L2 prefetches of its share (fire-and-forget).  A kernel does not end before its prefetches arrive, so each kernel only gets
 // what fits into its own duration.  Per layer the int4 attention weights are relocated into one contiguous block in use order (projections, then wo).
 struct PfSlot { const uint8_t *p = nullptr; size_t n = 0; };
-static PfSlot g_pf;
+static thread_local PfSlot g_pf;
 static inline PfSlot take_pf() { PfSlot r = g_pf; g_pf = PfSlot{}; return r; }
 #define PF_ISSUE(PF, GID, NWI) { for (size_t o_ = (size_t)(GID) * 64; o_ < (PF).n; o_ += (size_t)(NWI) * 64) sycl::ext::oneapi::experimental::prefetch((void *)((PF).p + o_), sycl::ext::oneapi::experimental::properties{sycl::ext::oneapi::experimental::prefetch_hint_L2}); }
 struct AttnBlk { const uint8_t *base = nullptr; size_t bytes = 0, wo_off = 0; };
-static AttnBlk g_ablk[24];
-static bool g_ablk_built = false;
+static thread_local AttnBlk g_ablk[24];
+static thread_local bool g_ablk_built = false;
 struct W4Seg { const uint32_t *W, *SZ; const float *X; float *Y; int rows, K, ldx, ldy, rnd, wg0; };
 // int8 activations of the native path (separate from W4Seg: the fp16-expansion decode kernels do not carry these 24 bytes per segment in their arguments)
 struct W4Aux { const int32_t *aq = nullptr; const float *as = nullptr; const int32_t *asum = nullptr; };
@@ -1652,7 +1676,7 @@ void moe_w3g_grp(xik_ctx *c, const uint32_t *Wp, const uint32_t *Sp, const sycl:
 //   out = scale_w * scale_a * (sum a * code - 4 * sum a).  Same quantised weights and scales as the W3 pre-permuted format; only the physical layout (and the int8 activations) differ.
 struct P3Bufs { int32_t *aq1 = nullptr, *aq2 = nullptr, *sm1 = nullptr, *sm2 = nullptr; float *as1 = nullptr, *as2 = nullptr; };
 static P3Bufs &p3_bufs(xik_ctx *c) {
-  static P3Bufs b; static bool init = false;
+  thread_local P3Bufs b; thread_local bool init = false;
   if (!init) {
     const size_t mt = (size_t)std::max(64, c->max_tokens);
     b.aq1 = sycl::malloc_device<int32_t>(mt * (D / 64) * 32 + 1024, c->q.q);  // + slack: the hand-written expert ISA reads the records up to two tiles ahead b.as1 = sycl::malloc_device<float>(mt * (D / 64), c->q.q); b.sm1 = sycl::malloc_device<int32_t>(mt * (D / 64), c->q.q);
@@ -2047,7 +2071,7 @@ ESIMD_INLINE bool chain_wait(const uint32_t *p, uint32_t target, uint32_t &budge
   return false;
 }
 static void moe_chain(xik_ctx *c, const LayerW &lw, int np) {
-  static uint32_t *cnt = nullptr, *err = nullptr; static uint32_t epoch = 0;
+  thread_local uint32_t *cnt = nullptr, *err = nullptr; thread_local uint32_t epoch = 0;
   if (!cnt) { cnt = sycl::malloc_device<uint32_t>(8 * 32 + 16, c->q.q); err = cnt + 8 * 32; c->q.memset(cnt, 0, (8 * 32 + 16) * 4).wait(); }
   epoch++;
   P3Bufs &pb = p3_bufs(c);
@@ -2104,20 +2128,20 @@ static void moe_chain(xik_ctx *c, const LayerW &lw, int np) {
     chain_rows(a.W2, a.S2, a.AQ2, e, id0, rb0, FI / 128, NRB, ya, yb, true, wa, wb2, sa, sb2);
     ya.copy_to(a.YP + (size_t)id0 * D + rb0 * 16); yb.copy_to(a.YP + (size_t)id0 * D + (rb0 + 1) * 16);
   });
-  static int dbg = 0;
+  thread_local int dbg = 0;
   if (getenv("XIK_MOECHAIN_DBG") && dbg < 4) { dbg++; std::vector<uint32_t> h(8 * 32 + 16); c->q.q.memcpy(h.data(), cnt, h.size() * 4).wait();
     fprintf(stderr, "moe_chain call %u: c13 %u %u .. cac %u %u .. err %u\n", epoch, h[0], h[32], h[16], h[48], h[8 * 32]); }
-  static int chk = 0;
+  thread_local int chk = 0;
   if (getenv("XIK_MOECHAIN_ERR") && ++chk % 500 == 0) { uint32_t h = 0; c->q.q.memcpy(&h, err, 4).wait(); fprintf(stderr, "moe_chain: exhausted waits so far %u\n", h); }
 }
 // ---- carrier kernel for hand-written ISA of the T = 1 planar expert GEMM (XIK_P3ISA): same arithmetic as moe_p3_t<1, 1> for one token per slot, but a single
 // struct argument (stable argument layout for an externally assembled replacement, XIK_ISA_P3=<zebin>).
-struct P3IArgs { const uint32_t *W, *S; const int32_t *AQ, *desc; float *Y; int nrb, ntile, ldy, w13; };
+struct P3IArgs { const uint32_t *W, *S; const int32_t *AQ, *desc; float *Y; int nrb, ntile, ldy, w13; int jbase = 0; };
 static bool isa_p3(xik_ctx *c, const P3IArgs &a, int maxslots);
 static void moe_p3_isa(xik_ctx *c, const P3IArgs a, int maxslots) {
   c->q.parallel_for(nd_range<1>((size_t)maxslots * a.nrb, expert_lws()), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
     using namespace es;
-    const int gid = (int)it.get_global_id(0), rb = gid % a.nrb, j = gid / a.nrb;
+    const int gid = (int)it.get_global_id(0), rb = gid % a.nrb, j = a.jbase + gid / a.nrb;
     simd<int32_t, 16> d = block_load<int32_t, 16>(a.desc + j * 16);
     if (d[1] <= 0) return;
     const int e = d[0], id0 = d[2], trow = a.w13 ? id0 / TOPK : id0, ntile = a.ntile, ngk = 2 * ntile;
@@ -2162,11 +2186,11 @@ static void moe_p3_isa(xik_ctx *c, const P3IArgs a, int maxslots) {
     acc.copy_to(a.Y + (size_t)id0 * a.ldy + rb * 16);
   });
 }
-void moe_p3g(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const int32_t *AQ, const float *AS, const int32_t *SM, bool w13, int maxper, int maxslots, int rows, int K, float *Y, size_t ystride, int ldy) {
+void moe_p3g(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const int32_t *AQ, const float *AS, const int32_t *SM, bool w13, int maxper, int maxslots, int rows, int K, float *Y, size_t ystride, int ldy, int jbase = 0) {
   const uint32_t *W = (const uint32_t *)Wp, *S = (const uint32_t *)Sp;
   static const int p3isa = getenv("XIK_P3ISA") ? atoi(getenv("XIK_P3ISA")) : 1;  // default 1: the single-struct T = 1 kernel is ~4 us faster per call than moe_p3_t<1, 1> (identical results)  // 1 = carrier ESIMD kernel (same arithmetic), 2 = its hand-written ISA (XIK_ISA_P3)
   if (maxper <= 1 && p3isa > 0) {
-    P3IArgs pa{W, S, AQ, c->desc, Y, rows / 16, K / 128, ldy, w13 ? 1 : 0};
+    P3IArgs pa{W, S, AQ, c->desc, Y, rows / 16, K / 128, ldy, w13 ? 1 : 0, jbase};
     if (p3isa == 2 && isa_p3(c, pa, maxslots)) return;
     moe_p3_isa(c, pa, maxslots); return;
   }
@@ -2938,8 +2962,8 @@ void k_blend_t(xik_ctx *c, const BlendArgs &a, int T) {
 // Layout per tensor (0 = f "forget", 1 = g "gain"): lin[2048] |x| in steps of 1/256 below 8, mid[64] steps of 1/4 in [8,24), expo[256] float exponent field,
 // cnt[8] = {n, negative, zero, nonfinite, |x|>=19.06 (saturation), |x|<2^-12, min key, max key}; ord[48][4] = {n, sum|x| (x1e3 fixed), max|x| key, n(|x|>=19.06)}.
 struct ThHist { uint32_t lin[2048], mid[64], expo[256], cnt[8], ord[48][4]; };
-static ThHist *g_th = nullptr;   // device, [2]
-static int g_th_ctr = 0;
+static thread_local ThHist *g_th = nullptr;   // device, [2]
+static thread_local int g_th_ctr = 0;
 static bool th_on() { static const bool v = getenv("XIK_TANH_HIST") && atoi(getenv("XIK_TANH_HIST")); return v; }
 static inline uint32_t th_key(float x) { uint32_t b = sycl::bit_cast<uint32_t>(x); return (b & 0x80000000u) ? ~b : (b | 0x80000000u); }  // monotone float -> uint
 static void th_record(xik_ctx *c, const BlendArgs &a, int T) {
@@ -3758,8 +3782,8 @@ void k_attn(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int pos0)
 //  XIK_ROUTE_REPLAY=file: replace the router by a copy of the recorded entry (call counter modulo the table size), so every configuration of an
 //                         ablation / dispatch experiment sees the identical expert sequence (same DRAM pattern, locality and cache reuse).
 struct RouteTab { int32_t *ids = nullptr; float *w = nullptr; size_t n = 0, cap = 0; };
-static RouteTab g_rec, g_rep;
-static size_t g_rr_ctr = 0;
+static thread_local RouteTab g_rec, g_rep;
+static thread_local size_t g_rr_ctr = 0;
 static void rr_load(xik_ctx *c, const char *path) {
   FILE *f = fopen(path, "rb");
   if (!f) throw std::runtime_error(std::string("XIK_ROUTE_REPLAY: cannot open ") + path);
@@ -3818,7 +3842,7 @@ inline void route_top8(SG sg, int lane, const float *logit, const float *bias, i
 static void router_fused(xik_ctx *c, const LayerW &lw, bool grp, int32_t *qrec = nullptr) {
   const uint16_t *W = lw.router; const float *X = c->in[0]; const float *bias = lw.router_bias;
   float *logit = c->tmp1; int32_t *ridx = c->ridx; float *rwt = c->rwt;
-  static uint32_t *ctr = nullptr;
+  thread_local uint32_t *ctr = nullptr;
   if (!ctr) { ctr = sycl::malloc_device<uint32_t>(16, c->q.q); c->q.memset(ctr, 0, 64).wait(); }
   uint32_t *ctr_ = ctr;
   const float *xin = c->in[0]; sycl::half *x16 = c->x16_in;
@@ -3921,7 +3945,7 @@ void k_router(xik_ctx *c, const LayerW &lw, int T) {
     return;
   }
   if (abl_mask() & 128) {  // no replay file: synthetic, realistic-spread routing (8 distinct experts per token, varies per call)
-    static int ctr = 0;
+    thread_local int ctr = 0;
     const int cc = ctr++;
     int32_t *ri = c->ridx; float *rw = c->rwt;
     c->q.single_task([=]() {
@@ -4175,7 +4199,7 @@ void k_softcap_argmax(xik_ctx *c, int rows) {
     // two launches: 64 work-groups per row each softcap a slice of the vocabulary (in place) and keep (max, lowest index); then one group per row picks the global
     // maximum with the lowest index (same result as the single-group kernel, including ties)
     constexpr int NW = 64, WGS = 256;
-    static float *pv = nullptr; static int32_t *pi = nullptr;
+    thread_local float *pv = nullptr; thread_local int32_t *pi = nullptr;
     if (!pv) { pv = sycl::malloc_device<float>(64 * NW, c->q.q); pi = sycl::malloc_device<int32_t>(64 * NW, c->q.q); }
     float *pv_ = pv; int32_t *pi_ = pi;
     c->q.parallel_for(nd_range<1>((size_t)rows * NW * WGS, WGS), [=](nd_item<1> it) {
@@ -4240,7 +4264,7 @@ extern "C" {
 
 const char *xik_last_error(void) { return g_err.c_str(); }
 
-xik_ctx *xik_create(int max_ctx, int max_tokens) {
+static xik_ctx *xik_create_impl(int max_ctx, int max_tokens) {
   try {
     auto *c = new xik_ctx();
     c->max_ctx = max_ctx;
@@ -4275,7 +4299,7 @@ static size_t woff_bytes() {
 // weight load straddle two 256 B regions: NVFP4 w13 T=1 61 -> 66 us (+192) / 114 us (+128) / 166 us (+64), DRAM bytes read up to 2.7x.
 // So the base alignment is guaranteed by the API (aligned_alloc_device, 4096) instead of being whatever the driver happens to return
 // (it currently returns 2 MiB-aligned blocks, identical addresses).  XIK_ALLOC=plain restores malloc_device.
-static bool g_w3sel[24][2];  // layer/matrix stored as W3A16
+static thread_local bool g_w3sel[24][2];  // layer/matrix stored as W3A16
 static void *alloc_expert(xik_ctx *c, size_t bytes) {
   static const bool plain = getenv("XIK_ALLOC") && std::string(getenv("XIK_ALLOC")) == "plain";
   return plain ? malloc_device(bytes, c->q) : sycl::aligned_alloc_device(4096, bytes, c->q.q);
@@ -4291,7 +4315,7 @@ static void require_aligned(const void *p, size_t a, const char *what) {
 
 // ---- activation statistics (XIK_ACT_STATS=1): mean square of every dense-weight input channel over all visits/tokens of a run (for activation-aware quantisation)
 struct ActSt { float *s[24][4]; float cnt[24][4]; float *head = nullptr; float hcnt = 0; bool init = false; };
-static ActSt g_as;
+static thread_local ActSt g_as;
 static bool as_on() { static const bool v = getenv("XIK_ACT_STATS") && atoi(getenv("XIK_ACT_STATS")); return v; }
 static void as_rec(xik_ctx *c, int layer, int kind, const float *x, int K, int T) {  // kind 0..2 = in[0..2], 3 = attn_o, 4 = head input
   if (!g_as.init) { memset(&g_as, 0, sizeof g_as); g_as.init = true; }
@@ -5027,7 +5051,7 @@ static bool isa_w4z1(xik_ctx *c, const W4Args &a) {
   static const char *path = getenv("XIK_ISA_W4Z1");
   if (!path) return false;
   static const char *name = getenv("XIK_ISA_W4Z1_NAME") ? getenv("XIK_ISA_W4Z1_NAME") : "_ZTSZN12_GLOBAL__N_15w4z_rILi1ELi12EEEvP7xik_ctxRKNS_6W4ArgsEiiEUlN4sycl3_V17nd_itemILi1EEEE_";
-  static IsaKernel ik;
+  thread_local IsaKernel ik;
   sycl::kernel *k = isa_load(c, ik, path, name);
   if (!k) return false;
   const bool tm = getenv("XIK_W4TM") != nullptr; const int t0 = 0, nt = 1;
@@ -5038,7 +5062,7 @@ static bool isa_p3(xik_ctx *c, const P3IArgs &a, int maxslots) {
   static const char *path = getenv("XIK_ISA_P3");
   if (!path) return false;
   static const char *name = getenv("XIK_ISA_P3_NAME") ? getenv("XIK_ISA_P3_NAME") : "_ZTSZN12_GLOBAL__N_110moe_p3_isaEP7xik_ctxNS_7P3IArgsEiEUlN4sycl3_V17nd_itemILi1EEEE_";
-  static IsaKernel ik;
+  thread_local IsaKernel ik;
   sycl::kernel *k = isa_load(c, ik, path, name);
   if (!k) return false;
   c->q.submit([&](sycl::handler &h) { h.set_args(a); h.parallel_for(sycl::nd_range<1>((size_t)maxslots * a.nrb, expert_lws()), *k); });
@@ -5047,7 +5071,7 @@ static bool isa_p3(xik_ctx *c, const P3IArgs &a, int maxslots) {
 static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
   W4Args a = a_in;
   if (w4n_use(T)) {
-    static int32_t *aqb[4]; static float *asb[4]; static int32_t *smb[4]; static int32_t *actb[4]; static bool inited = false;
+    thread_local int32_t *aqb[4]; thread_local float *asb[4]; thread_local int32_t *smb[4]; thread_local int32_t *actb[4]; thread_local bool inited = false;
     const size_t mt = (size_t)std::max(64, c->max_tokens);
     if (!inited) { for (int i = 0; i < 4; i++) { aqb[i] = sycl::malloc_device<int32_t>(mt * 3072 / 4, c->q.q); asb[i] = sycl::malloc_device<float>(mt * 48, c->q.q); smb[i] = sycl::malloc_device<int32_t>(mt * 48, c->q.q); actb[i] = sycl::malloc_device<int32_t>((size_t)48 * ((mt + 7) / 8) * W4NP_TS, c->q.q); } inited = true; }
     bool samek = true; for (int i = 1; i < a.n; i++) if (a.s[i].K != a.s[0].K) samek = false;
@@ -5087,7 +5111,7 @@ static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
   if (T == 1 && w4z1p && !getenv("XIK_W4TM")) {
     bool k23 = true, k30 = true; for (int i = 0; i < a.n; i++) { k23 = k23 && a.s[i].K == 2304; k30 = k30 && a.s[i].K == 3072; }
     if (w4z1p == 2 && (k23 || k30)) {  // debug: run both kernels, compare
-      static float *scr = nullptr; static int ncmp = 0;
+      thread_local float *scr = nullptr; thread_local int ncmp = 0;
       if (!scr) scr = sycl::malloc_shared<float>(16 * 16384, c->q.q);
       W4Args b = a; size_t off = 0;
       for (int i = 0; i < b.n; i++) { b.s[i].Y = scr + off; b.s[i].ldy = b.s[i].rows; off += ((size_t)b.s[i].rows + 15) / 16 * 16; }
@@ -5133,7 +5157,7 @@ static void w4_prefetch_layer(xik_ctx *c, int layer, bool side) {
   static const uint32_t pthr = getenv("XIK_AWPF_THR") ? (uint32_t)atoi(getenv("XIK_AWPF_THR")) : 256;
   if (cap && g_ablk_built && g_ablk[layer].base) {
     const uint8_t *b = g_ablk[layer].base; const size_t n = std::min(cap, g_ablk[layer].bytes); const uint32_t n256 = (uint32_t)((n + 255) / 256), pt = pthr;
-    static sycl::queue *q2b = nullptr;
+    thread_local sycl::queue *q2b = nullptr;
     if (side && !q2b) q2b = new sycl::queue(c->q.q.get_context(), c->q.q.get_device(), sycl::property_list{sycl::property::queue::in_order{}});
     auto body2 = [=](id<1> id) SYCL_ESIMD_KERNEL {
       using namespace es;
@@ -5156,7 +5180,7 @@ static void w4_prefetch_layer(xik_ctx *c, int layer, bool side) {
   }
   if (!a.total) return;
   const uint32_t nthr = 4096;
-  static sycl::queue *q2 = nullptr;
+  thread_local sycl::queue *q2 = nullptr;
   if (side && !q2) q2 = new sycl::queue(c->q.q.get_context(), c->q.q.get_device(), sycl::property_list{sycl::property::queue::in_order{}});
   auto body = [=](id<1> id) SYCL_ESIMD_KERNEL {
     using namespace es;
@@ -5168,7 +5192,7 @@ static void w4_prefetch_layer(xik_ctx *c, int layer, bool side) {
   if (side) q2->parallel_for(range<1>(nthr), body); else c->q.parallel_for(range<1>(nthr), body);
 }
 // activation statistics (XIK_ACT_STATS_FILE, written by XIK_ACT_STATS runs): mean squares per input channel, [layer][kind 0..3] and the head
-static std::vector<float> g_ast[24][4]; static bool g_ast_loaded = false;
+static thread_local std::vector<float> g_ast[24][4]; static thread_local bool g_ast_loaded = false;
 static void ensure_ast() {
   if (g_ast_loaded || !getenv("XIK_ACT_STATS_FILE")) return;
   g_ast_loaded = true; FILE *f = fopen(getenv("XIK_ACT_STATS_FILE"), "rb"); const int Ks[4] = {D, D, D, QD};
@@ -5191,7 +5215,7 @@ static bool aw4_selected(const std::string &name, int layer) {
   return false;
 }
 extern "C" {
-int xik_upload(xik_ctx *c, const char *name, int dtype, const void *src, size_t bytes) {
+static int xik_upload_impl(xik_ctx *c, const char *name, int dtype, const void *src, size_t bytes) {
   try {
     Buf b;
     b.p = malloc_device(bytes + 64, c->q);
@@ -5208,7 +5232,7 @@ int xik_upload(xik_ctx *c, const char *name, int dtype, const void *src, size_t 
   }
 }
 
-int xik_finalize(xik_ctx *c) {
+static int xik_finalize_impl(xik_ctx *c) {
   try {
     const bool dense_fp8 = getenv("XIK_DENSE_FP8") != nullptr, head_fp8 = getenv("XIK_HEAD_FP8") != nullptr;
     auto repack = [&](const std::string &name, int rows, int K) {
@@ -5224,7 +5248,7 @@ int xik_finalize(xik_ctx *c) {
       {
         static const int w4g = getenv("XIK_W4SIM") ? atoi(getenv("XIK_W4SIM")) : 0, w4m = getenv("XIK_W4MASK") ? atoi(getenv("XIK_W4MASK")) : 7;
         static const int w4a = getenv("XIK_W4ASYM") ? atoi(getenv("XIK_W4ASYM")) : 0, w4o = getenv("XIK_W4OBJ") ? atoi(getenv("XIK_W4OBJ")) : 1;
-        static std::vector<float> st_h[24][4]; static std::vector<float> st_head; static bool st_loaded = false;
+        thread_local std::vector<float> st_h[24][4]; thread_local std::vector<float> st_head; thread_local bool st_loaded = false;
         if (w4g && w4o == 2 && !st_loaded && getenv("XIK_ACT_STATS_FILE")) {  // activation mean squares written by XIK_ACT_STATS runs
           st_loaded = true; FILE *f = fopen(getenv("XIK_ACT_STATS_FILE"), "rb"); const int Ks[4] = {D, D, D, QD};
           if (!f) throw std::runtime_error("cannot open XIK_ACT_STATS_FILE");
@@ -5438,7 +5462,7 @@ int xik_finalize(xik_ctx *c) {
           {  // expert quantisation simulation: XIK_E3SIM=bits (3|2), XIK_E3G=group (default 64), XIK_E3W=1 w13 /2 w2 /3 both, XIK_E3L=lo-hi layers, XIK_E3NC scale candidates, XIK_E3MAP=file (bytes [l][m][e] = bits 4|3|2 overrides), XIK_E3ERR=csv path
             static const int e3b = getenv("XIK_E3SIM") ? atoi(getenv("XIK_E3SIM")) : 0, e3g = getenv("XIK_E3G") ? atoi(getenv("XIK_E3G")) : 64;
             static const int e3w = getenv("XIK_E3W") ? atoi(getenv("XIK_E3W")) : 3, e3nc = getenv("XIK_E3NC") ? atoi(getenv("XIK_E3NC")) : 8;
-            static std::vector<uint8_t> e3map; static bool e3loaded = false;
+            thread_local std::vector<uint8_t> e3map; thread_local bool e3loaded = false;
             if (!e3loaded) { e3loaded = true; if (getenv("XIK_E3MAP")) { FILE *f = fopen(getenv("XIK_E3MAP"), "rb"); if (!f) throw std::runtime_error("XIK_E3MAP"); e3map.resize(24 * 2 * NE); if (fread(e3map.data(), 1, e3map.size(), f) != e3map.size()) throw std::runtime_error("short XIK_E3MAP"); fclose(f); } }
             int lo = 0, hi = 99; if (getenv("XIK_E3L")) sscanf(getenv("XIK_E3L"), "%d-%d", &lo, &hi);
             if ((e3b || !e3map.empty()) && (e3w & (1 << m)) && l >= lo && l <= hi) {
@@ -5586,7 +5610,7 @@ int xik_finalize(xik_ctx *c) {
   }
 }
 
-void xik_reset(xik_ctx *c) {
+static void xik_reset_impl(xik_ctx *c) {
   c->pos = 0;
   c->dpos = 0;
   c->cap_pos = c->ing_pos = 0;
@@ -6433,7 +6457,7 @@ void k_ctl_fused(xik_ctx *c, const CtlFArgs &a, int n) {
 
 // error statistics of the fused tail against the SYCL k_blend path (XIK_CTL_CHECK=1)
 struct CtlChk { double n = 0, mism = 0, maxabs = 0, maxulp = 0; long calls = 0; };
-static CtlChk g_chk;
+static thread_local CtlChk g_chk;
 
 // controller blend for n parallel streams: dest[j] (+) msg[j] -> out[j]
 void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **dest, const float **msg,
@@ -6462,7 +6486,7 @@ void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **
     gemv_multi(c, g1, T);
   }
   if (fused) {
-    static uint32_t *bar = nullptr, *err = nullptr; static float *vb = nullptr, *chk = nullptr, *hpb = nullptr, *hchk = nullptr; static uint32_t expected = 0;
+    thread_local uint32_t *bar = nullptr, *err = nullptr; thread_local float *vb = nullptr, *chk = nullptr, *hpb = nullptr, *hchk = nullptr; thread_local uint32_t expected = 0;
     if (!bar) {
       bar = sycl::malloc_device<uint32_t>(64, c->q.q); err = bar + 32; c->q.memset(bar, 0, 256).wait();
       vb = sycl::malloc_device<float>(3 * D, c->q.q); chk = sycl::malloc_device<float>(3 * D, c->q.q);
@@ -6482,8 +6506,8 @@ void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **
       fa.hid[j] = c->hid3[j]; fa.dest[j] = dest[j]; fa.msg[j] = msg[j]; fa.nw[j] = nw[j]; fa.out[j] = check ? chk + (size_t)j * D : out[j]; fa.vbuf[j] = vb + (size_t)j * D;
       fa.hp[j] = hpb + (size_t)j * 128 * 16; fa.hdbg[j] = (full && check) ? hchk + j * 64 : nullptr;
     }
-    static uint64_t *tsb = nullptr; static int tscall = 0; static const bool ts_on = getenv("XIK_CTL_TS") && atoi(getenv("XIK_CTL_TS"));
-    static std::vector<int> ts_n;
+    thread_local uint64_t *tsb = nullptr; thread_local int tscall = 0; static const bool ts_on = getenv("XIK_CTL_TS") && atoi(getenv("XIK_CTL_TS"));
+    thread_local std::vector<int> ts_n;
     fa.ts = nullptr; fa.tsidx = 0;
     if (ts_on && full) {
       if (!tsb) { tsb = sycl::malloc_device<uint64_t>(256 * 54 * 8, c->q.q); c->q.memset(tsb, 0, 256 * 54 * 8 * 8).wait(); }
@@ -6523,10 +6547,10 @@ void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **
         c->q.memcpy(ha.data() + j * 64, c->hid3[j], 256); if (full) c->q.memcpy(hb.data() + j * 64, hchk + j * 64, 256);
       }
       c->q.memcpy(&e_, err, 4); c->q.wait();
-      static double hn = 0, hm = 0;
+      thread_local double hn = 0, hm = 0;
       if (full) for (int i = 0; i < n * 64; i++) {
         hn++; const bool bad = sycl::bit_cast<uint32_t>(ha[i]) != sycl::bit_cast<uint32_t>(hb[i]); hm += bad;
-        static int shown = 0;
+        thread_local int shown = 0;
         if (bad && shown < 12) { shown++; fprintf(stderr, "hid mismatch call %ld stream %d row %d: ref %.9g (0x%08x) fused %.9g (0x%08x)\n", g_chk.calls, i / 64, i % 64, ha[i], sycl::bit_cast<uint32_t>(ha[i]), hb[i], sycl::bit_cast<uint32_t>(hb[i])); }
       }
       for (int i = 0; i < n * D; i++) {
@@ -6544,6 +6568,41 @@ void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **
   k_blend(c, ba, T);
 }
 
+// two-GPU exchange of the w2 output rows after a split expert layer: this device computed the pairs of slots [4 role, 4 role + 4), the partner the others.
+// One work-group of 36 threads (64 floats each): write own rows (L1 / L2 uncached, straight to host memory), system fence, flag; wait for the partner's flag
+// (atomic add of 0, hard budget: on timeout the rows are left as they are and a counter is incremented); read the partner's rows.
+static void k_mg_xchg(xik_ctx *c) {
+  MgBox *b = c->mg; const int role = c->mg_role; const uint32_t seq = ++c->mg_seq;
+  const int32_t *desc = c->desc; float *yp = c->yp_part;
+  constexpr int NTT = D / 64;
+  c->q.parallel_for(nd_range<1>(NTT, NTT), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+    using namespace es;
+    const int t = (int)it.get_local_id(0), par = (int)(seq & 1u);
+    float *mine = b->data + (size_t)(par * 2 + role) * TOPK * D, *theirs = b->data + (size_t)(par * 2 + (1 - role)) * TOPK * D;
+#pragma unroll
+    for (int k = 0; k < 4; k++) {
+      const int p = desc[(4 * role + k) * 16 + 2];
+      simd<float, 64> v = block_load<float, 64>(yp + (size_t)p * D + t * 64);
+      block_store<float, 64>(mine + (size_t)p * D + t * 64, v, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::uncached>});
+    }
+    fence<memory_kind::global, fence_flush_op::none, fence_scope::system>();
+    barrier();
+    if (t == 0) {
+      simd<uint32_t, 16> f = seq;
+      block_store<uint32_t, 16>(b->flag + role * 16, f, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::uncached>});
+      uint32_t left = 400000;
+      while (left && atomic_update<atomic_op::add, uint32_t, 1>(b->flag + (1 - role) * 16, simd<uint32_t, 1>(0), simd<uint32_t, 1>(0))[0] < seq) left--;
+      if (!left) atomic_update<atomic_op::inc, uint32_t, 1>(b->flag + 48 + role, simd<uint32_t, 1>(0));
+    }
+    barrier();
+#pragma unroll
+    for (int k = 0; k < 4; k++) {
+      const int p = desc[(4 * (1 - role) + k) * 16 + 2];
+      simd<float, 64> v = block_load<float, 64>(theirs + (size_t)p * D + t * 64, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::uncached>});
+      v.copy_to(yp + (size_t)p * D + t * 64);
+    }
+  });
+}
 static void ensure_ablk(xik_ctx *c) {
   if (g_ablk_built) return;
   g_ablk_built = true;
@@ -6745,7 +6804,7 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
   {
     static const bool rstat = getenv("XIK_ROUTE_STATS") != nullptr;  // diagnostic: distinct experts / tokens per expert of every MoE call with T > 1 (host sync per call)
     if (rstat && T > 1) {
-      static long calls = 0, sumdist = 0, sumpairs = 0, hist[17] = {0}; static int tcur = 0;
+      thread_local long calls = 0, sumdist = 0, sumpairs = 0, hist[17] = {0}; thread_local int tcur = 0;
       c->q.wait();
       std::vector<int32_t> r((size_t)T * TOPK); c->q.memcpy(r.data(), c->ridx, r.size() * 4).wait();
       int cnt[NE] = {0}; for (int v : r) cnt[v]++;
@@ -6796,6 +6855,14 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
       P3Bufs &pb = p3_bufs(c);
       if (!(fused_grp && T == 1)) k_aq(c, c->in[0], D, T, D, pb.aq1, pb.as1, pb.sm1, false, true);
       static const bool mchain = getenv("XIK_MOECHAIN") && atoi(getenv("XIK_MOECHAIN")) != 0;
+      // GPU-to-GPU exchange through shared host memory: the first full-model run with it took the host down (2026-11-30); never on by default
+      static const bool msplit = getenv("XIK_MGPU_SPLIT_UNSAFE") && atoi(getenv("XIK_MGPU_SPLIT_UNSAFE")) != 0;
+      if (c->mg && msplit && T == 1 && fused_grp && np == TOPK) {  // two-GPU mode: 4 of the 8 expert slots on each device, w2 rows exchanged
+        moe_p3g(c, lw.w13, lw.w13_s, pb.aq1, pb.as1, pb.sm1, true, T, 4, 2 * FI, D, c->gu_part, (size_t)np * 2 * FI, 2 * FI, 4 * c->mg_role);
+        k_act_q(c, np, pb.aq2);
+        moe_p3g(c, lw.w2, lw.w2_s, pb.aq2, pb.as2, pb.sm2, false, T, 4, D, FI, c->yp_part, (size_t)np * D, D, 4 * c->mg_role);
+        k_mg_xchg(c);
+      } else
       if (mchain && T == 1 && fused_grp) moe_chain(c, lw, np);
       else {
       moe_p3g(c, lw.w13, lw.w13_s, pb.aq1, pb.as1, pb.sm1, true, T, slots, 2 * FI, D, c->gu_part, (size_t)np * 2 * FI, 2 * FI);
@@ -6984,17 +7051,17 @@ static int do_forward(xik_ctx *c, const int32_t *ids, int T, float *logits_last,
   }
 }
 
-extern "C" int xik_forward(xik_ctx *c, const int32_t *ids, int T, float *logits_last, int32_t *out_argmax) {
-  { static bool once = false; if (!once) { once = true;if (getenv("XIK_ARGSZ")) fprintf(stderr, "kernel argument structs (bytes): W4Args %zu DArgs %zu GArgs %zu CtlFArgs %zu MixArgs %zu NormArgs %zu ConvArgs %zu PairArgs %zu BlendArgs %zu\n", sizeof(W4Args), sizeof(DArgs), sizeof(GArgs), sizeof(CtlFArgs), sizeof(MixArgs), sizeof(NormArgs), sizeof(ConvArgs), sizeof(PairArgs), sizeof(BlendArgs)); } }
+static int xik_forward_impl(xik_ctx *c, const int32_t *ids, int T, float *logits_last, int32_t *out_argmax) {
+  { thread_local bool once = false; if (!once) { once = true;if (getenv("XIK_ARGSZ")) fprintf(stderr, "kernel argument structs (bytes): W4Args %zu DArgs %zu GArgs %zu CtlFArgs %zu MixArgs %zu NormArgs %zu ConvArgs %zu PairArgs %zu BlendArgs %zu\n", sizeof(W4Args), sizeof(DArgs), sizeof(GArgs), sizeof(CtlFArgs), sizeof(MixArgs), sizeof(NormArgs), sizeof(ConvArgs), sizeof(PairArgs), sizeof(BlendArgs)); } }
   return do_forward(c, ids, T, logits_last, out_argmax, false);
 }
 
 // Speculative verification: runs T tokens without committing recurrent state; xik_commit(n) keeps the first n.
-extern "C" int xik_verify(xik_ctx *c, const int32_t *ids, int T, int32_t *out_argmax) {
+static int xik_verify_impl(xik_ctx *c, const int32_t *ids, int T, int32_t *out_argmax) {
   return do_forward(c, ids, T, nullptr, out_argmax, true);
 }
 
-extern "C" int xik_commit(xik_ctx *c, int n) {
+static int xik_commit_impl(xik_ctx *c, int n) {
   try {
     if (n < 1 || n > c->pend_T) throw std::runtime_error("bad commit count");
     for (int sl = 0; sl < NSLOT; sl++) k_commit_slot(c, sl, n);
@@ -7032,8 +7099,8 @@ static void ingest_chunk(xik_ctx *c, int start, int n) {
 extern "C" int xik_pending(xik_ctx *c) { return c->cap_pos - c->ing_pos; }
 // Drop pending hidden states without feeding them to the drafter (its context then has a gap: only valid when the
 // drafter will not be used again for this sequence).
-extern "C" void xik_discard_pending(xik_ctx *c) { c->ing_pos = c->cap_pos; }
-extern "C" int xik_ingest_pending(xik_ctx *c) {
+static void xik_discard_pending_impl(xik_ctx *c) { c->ing_pos = c->cap_pos; }
+static int xik_ingest_pending_impl(xik_ctx *c) {
   try {
     if (!c->has_dr) throw std::runtime_error("no drafter loaded");
     while (c->cap_pos > c->ing_pos) {
@@ -7049,7 +7116,7 @@ extern "C" int xik_ingest_pending(xik_ctx *c) {
 }
 
 // Draft 7 tokens after `anchor` (the token the target has not processed yet).
-extern "C" int xik_draft(xik_ctx *c, int32_t anchor, int32_t *out7) {
+static int xik_draft_impl(xik_ctx *c, int32_t anchor, int32_t *out7) {
   try {
     if (!c->has_dr) throw std::runtime_error("no drafter loaded");
     const int R = DB;
@@ -7246,7 +7313,7 @@ void fp4v_t(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const sycl::half *
 extern "C" int xik_bench_fp4var(xik_ctx *c, int var, int na, int rot, int iters, double *out_us, double *out_dur) {
   try {
     int it = 0;
-    static int32_t *fdesc = nullptr;
+    thread_local int32_t *fdesc = nullptr;
     if (!fdesc) {
       fdesc = sycl::malloc_device<int32_t>(8 * 16, c->q.q);
       std::vector<int32_t> h(8 * 16, 0);
@@ -8092,4 +8159,70 @@ extern "C" void xik_layout_report(xik_ctx *c, int layer) {
   }
   fprintf(stderr, "  outputs: gu_part %p mod256 %zu | yp_part %p mod256 %zu | amax/den %p/%p\n", c->gu_part, m(c->gu_part, 256), c->yp_part, m(c->yp_part, 256), lw.w13_amax, lw.w13_den);
   fprintf(stderr, "  dense: wq tiles %p mod256 %zu | wo %p mod256 %zu | unembed %p mod256 %zu\n", lw.wq, m(lw.wq, 256), lw.wo, m(lw.wo, 256), c->unembed, m(c->unembed, 256));
+}
+
+
+// ---- two-GPU mode: worker thread for the second device and the mirrored C API
+struct MgWorker {
+  std::thread th; std::mutex m; std::condition_variable cv; std::function<int()> fn; bool has = false, done = false; int ret = 0;
+  void start() {
+    th = std::thread([this] {
+      tl_dev = 1;
+      for (;;) {
+        std::function<int()> f;
+        { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return has; }); f = fn; has = false; }
+        int r = f();
+        { std::lock_guard<std::mutex> lk(m); ret = r; done = true; }
+        cv.notify_all();
+      }
+    });
+    th.detach();
+  }
+  void post(std::function<int()> f) { { std::lock_guard<std::mutex> lk(m); fn = std::move(f); has = true; done = false; } cv.notify_all(); }
+  int wait() { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return done; }); return ret; }
+};
+static MgWorker *g_mgw = nullptr;
+template <class F> static int mg_run(xik_ctx *c, F f) {
+  if (!c->peer) return f(c);
+  xik_ctx *p = c->peer;
+  g_mgw->post([=]() { return f(p); });
+  const int r1 = f(c), r2 = g_mgw->wait();
+  return r1 ? r1 : r2;
+}
+extern "C" {
+xik_ctx *xik_create(int max_ctx, int max_tokens) {
+  xik_ctx *c = xik_create_impl(max_ctx, max_tokens);
+  if (!c || !mgpu_on()) return c;
+  g_mgw = new MgWorker(); g_mgw->start();
+  xik_ctx *c2 = nullptr;
+  g_mgw->post([&]() { c2 = xik_create_impl(max_ctx, max_tokens); return c2 ? 0 : 1; });
+  if (g_mgw->wait() || !c2) { g_err = "two-GPU mode: second context failed"; return nullptr; }
+  c->peer = c2; c->mg_role = 0; c2->mg_role = 1;
+  MgBox *b = new MgBox();
+  b->flag = sycl::malloc_host<uint32_t>(64, mg_ctx()); memset(b->flag, 0, 256);
+  b->data = sycl::malloc_host<float>((size_t)4 * TOPK * D + 64, mg_ctx());
+  c->mg = c2->mg = b;
+  fprintf(stderr, "two-GPU mode: %s + %s\n", mg_devs()[0].get_info<sycl::info::device::name>().c_str(), mg_devs()[1].get_info<sycl::info::device::name>().c_str());
+  return c;
+}
+int xik_upload(xik_ctx *c, const char *name, int dtype, const void *src, size_t bytes) { return mg_run(c, [=](xik_ctx *x) { return xik_upload_impl(x, name, dtype, src, bytes); }); }
+int xik_finalize(xik_ctx *c) { return mg_run(c, [=](xik_ctx *x) { return xik_finalize_impl(x); }); }
+void xik_reset(xik_ctx *c) { mg_run(c, [=](xik_ctx *x) { xik_reset_impl(x); return 0; }); }
+int xik_forward(xik_ctx *c, const int32_t *ids, int T, float *logits_last, int32_t *out_argmax) {
+  if (!c->peer) return xik_forward_impl(c, ids, T, logits_last, out_argmax);
+  thread_local std::vector<float> sl; thread_local std::vector<int32_t> sa;  // the mirror writes its outputs to scratch (same work, no shared host buffer)
+  return mg_run(c, [=](xik_ctx *x) {
+    if (x == c) return xik_forward_impl(x, ids, T, logits_last, out_argmax);
+    thread_local std::vector<float> l2(VOCAB_U); thread_local std::vector<int32_t> a2(1024);
+    if ((int)a2.size() < T) a2.resize(T);
+    return xik_forward_impl(x, ids, T, logits_last ? l2.data() : nullptr, out_argmax ? a2.data() : nullptr);
+  });
+}
+int xik_verify(xik_ctx *c, const int32_t *ids, int T, int32_t *out_argmax) {
+  return mg_run(c, [=](xik_ctx *x) { thread_local std::vector<int32_t> a2(1024); if ((int)a2.size() < T) a2.resize(T); return xik_verify_impl(x, ids, T, x == c ? out_argmax : (out_argmax ? a2.data() : nullptr)); });
+}
+int xik_commit(xik_ctx *c, int n) { return mg_run(c, [=](xik_ctx *x) { return xik_commit_impl(x, n); }); }
+int xik_ingest_pending(xik_ctx *c) { return mg_run(c, [=](xik_ctx *x) { return xik_ingest_pending_impl(x); }); }
+void xik_discard_pending(xik_ctx *c) { mg_run(c, [=](xik_ctx *x) { xik_discard_pending_impl(x); return 0; }); }
+int xik_draft(xik_ctx *c, int32_t anchor, int32_t *out7) { return mg_run(c, [=](xik_ctx *x) { thread_local int32_t o2[8]; return xik_draft_impl(x, anchor, x == c ? out7 : o2); }); }
 }
