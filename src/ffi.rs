@@ -26,6 +26,10 @@ unsafe extern "C" {
     pub fn xik_bench_moe(c: *mut XikCtx, layer: c_int, kind: c_int, cfg: c_int, t: c_int, iters: c_int, us: *mut f64, bytes: *mut f64) -> c_int;
     pub fn xik_bench_fp4var(c: *mut XikCtx, var: c_int, na: c_int, rot: c_int, iters: c_int, us: *mut f64, dur: *mut f64) -> c_int;
     pub fn xik_route_dump(c: *mut XikCtx, path: *const std::os::raw::c_char) -> c_int;
+    pub fn xik_top2(c: *mut XikCtx, rows: c_int, dst: *mut f32) -> c_int;
+    pub fn xik_diag_copy(c: *mut XikCtx, what: c_int, slot: c_int, offset: std::os::raw::c_long, n: std::os::raw::c_long, dst: *mut f32) -> c_int;
+    pub fn xik_diag_route(c: *mut XikCtx, layer: c_int, pass: c_int, pos: c_int, out: *mut i32) -> c_int;
+    pub fn xik_diag_route_clear();
     pub fn xik_test_ctl(c: *mut XikCtx) -> c_int;
     pub fn xik_tanh_dump(c: *mut XikCtx, path: *const std::os::raw::c_char) -> c_int;
     pub fn xik_bench_w3(c: *mut XikCtx, rows: c_int, k: c_int, fmt: c_int, ksd: c_int, gs: c_int, iters: c_int, check: c_int, us: *mut f64, err: *mut f64) -> c_int;

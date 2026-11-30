@@ -335,6 +335,46 @@ pub struct HybridStats {
     pub ctl_secs: f64,
     pub draft_secs: f64,
     pub ingest_secs: f64,
+    /// near-tie fallback (XI_NEARTIE=tau): rounds whose accepted rows had a top-1 / top-2 margin <= tau and were cut there and re-run with T = 1
+    pub fallbacks: usize,
+    pub fallback_changed: usize, // ... of which the T = 1 prediction differed from the T > 1 one
+    pub fallback_lost: usize,    // accepted tokens given up by the cuts
+    pub fallback_secs: f64,
+    /// XI_DIAG_PASS=1: every target pass row (position, pass width T, row, greedy token, top-1, top-2)
+    pub passlog: Vec<PassRow>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PassRow { pub pos: usize, pub t: usize, pub row: usize, pub tok: i32, pub v1: f32, pub v2: f32 }
+
+fn log_rows(e: &mut Engine, hs: &mut HybridStats, pos: usize, am: &[i32]) {
+    if let Ok(t) = e.top2(am.len()) {
+        for (r, &tok) in am.iter().enumerate() { hs.passlog.push(PassRow { pos: pos + r, t: am.len(), row: r, tok, v1: t[r][0], v2: t[r][1] }); }
+    }
+}
+
+/// Near-tie check of a verify pass: first row in 0..=acc whose top-1 / top-2 margin is <= tau.
+fn near_tie_row(e: &mut Engine, tau: Option<f32>, n: usize, acc: usize) -> Result<Option<usize>, String> {
+    let Some(tau) = tau else { return Ok(None) };
+    let t = e.top2(n)?;
+    Ok((0..=acc).find(|&r| t[r][0] - t[r][1] <= tau))
+}
+
+/// Plain greedy decoding with T = 1 that logs every row (needs XIK_TOP2=1). Returns the tokens and the log.
+pub fn plain_logged(e: &mut Engine, prompt: &[i32], n: usize) -> Result<(Vec<i32>, Vec<PassRow>), String> {
+    let mut hs = HybridStats::default();
+    let mut cur = e.prefill(prompt)?;
+    let mut out = vec![];
+    for _ in 0..n {
+        out.push(cur);
+        if out.len() >= n { break; }
+        let pos = e.pos();
+        let am = e.forward(&[cur], false, true)?;
+        log_rows(e, &mut hs, pos, &am);
+        cur = am[0];
+        if e.pending() > 128 { e.discard_pending(); }
+    }
+    Ok((out, hs.passlog))
 }
 
 /// Plain steps, copy proposals (long, from the request's own history) and the DSpark drafter, whichever the
@@ -357,6 +397,8 @@ pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize
     let mut rounds = 0usize;
     let margin = 1.03;
     let trace = std::env::var("XIK_TRACE_CTL").is_ok();
+    let tau: Option<f32> = std::env::var("XI_NEARTIE").ok().and_then(|v| v.parse().ok());
+    let diag_pass = std::env::var("XI_DIAG_PASS").is_ok();
     // XI_FORCE_REF=file (comma separated token ids of a reference output): every target prediction is replaced by the reference token at that position, so the
     // committed text is identical in every configuration and speed differences are kernel time and drafter acceptance only (XI_DUMP_OUT=file writes `out`).
     let force: Option<Vec<i32>> = std::env::var("XI_FORCE_REF").ok().map(|p| std::fs::read_to_string(p).unwrap().trim().split(',').map(|x| x.parse().unwrap()).collect());
@@ -415,13 +457,26 @@ pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize
                 let mut ids = vec![bonus];
                 ids.extend_from_slice(&drafts);
                 let t1 = Instant::now();
+                let pos_v = e.pos();
                 let mut am = e.verify(&ids)?;
                 let dv = t1.elapsed().as_secs_f64();
                 apply_force(&mut am, out.len());
                 let mut acc = 0;
                 while acc < drafts.len() && am[acc] == drafts[acc] { acc += 1; }
+                if diag_pass { log_rows(e, &mut hs, pos_v, &am); }
                 let t2 = Instant::now();
-                e.commit(1 + acc)?;
+                let fb = near_tie_row(e, tau, ids.len(), acc)?;
+                let fb_tok = if let Some(r) = fb {
+                    // near tie in an accepted row: keep ids[..r] (computed with T > 1), re-run ids[r] with the T = 1 path and take its prediction
+                    let tf = Instant::now();
+                    e.commit(r)?;
+                    let pos1 = e.pos();
+                    let am1 = e.forward(&[ids[r]], false, true)?;
+                    if diag_pass { log_rows(e, &mut hs, pos1, &am1); }
+                    hs.fallbacks += 1; hs.fallback_lost += acc - r; if am1[0] != am[r] { hs.fallback_changed += 1; }
+                    hs.fallback_secs += tf.elapsed().as_secs_f64();
+                    Some((r, am1[0]))
+                } else { e.commit(1 + acc)?; None };
                 ctl.obs_commit(t2.elapsed().as_secs_f64());
                 let dt = dv + t2.elapsed().as_secs_f64();
                 ctl.obs_verify(ids.len(), dv);
@@ -430,8 +485,9 @@ pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize
                 hs.copy_diag.add(cp.len(), k, acc, dv, dt - dv);
                 hs.copy.rounds += 1; hs.copy.tokens += 1 + acc; hs.copy.secs += dt;
                 st.cycles += 1; st.hist[acc.min(8)] += 1; st.drafted += k; st.accepted += acc;
+                let (acc, nb) = match fb_tok { Some(x) => x, None => (acc, am[acc]) };
                 for j in 0..acc { out.push(drafts[j]); hist.push(drafts[j]); }
-                bonus = am[acc];
+                bonus = nb;
                 rounds += 1;
                 if e.has_drafter && e.pending() > 160 { e.ingest_pending()?; }
                 continue;
@@ -450,13 +506,26 @@ pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize
             let mut ids = vec![bonus];
             ids.extend_from_slice(&drafts);
             let t1 = Instant::now();
+            let pos_v = e.pos();
             let mut am = e.verify(&ids)?;
             let dv = t1.elapsed().as_secs_f64();
             apply_force(&mut am, out.len());
             let mut acc = 0;
             while acc < drafts.len() && am[acc] == drafts[acc] { acc += 1; }
+            if diag_pass { log_rows(e, &mut hs, pos_v, &am); }
             let t2 = Instant::now();
-            e.commit(1 + acc)?;
+            let fb = near_tie_row(e, tau, ids.len(), acc)?;
+            let fb_tok = if let Some(r) = fb {
+                // near tie in an accepted row: keep ids[..r] (computed with T > 1), re-run ids[r] with the T = 1 path and take its prediction
+                let tf = Instant::now();
+                e.commit(r)?;
+                let pos1 = e.pos();
+                let am1 = e.forward(&[ids[r]], false, true)?;
+                if diag_pass { log_rows(e, &mut hs, pos1, &am1); }
+                hs.fallbacks += 1; hs.fallback_lost += acc - r; if am1[0] != am[r] { hs.fallback_changed += 1; }
+                hs.fallback_secs += tf.elapsed().as_secs_f64();
+                Some((r, am1[0]))
+            } else { e.commit(1 + acc)?; None };
             ctl.obs_commit(t2.elapsed().as_secs_f64());
             let dt = dv + t2.elapsed().as_secs_f64();
             ctl.obs_verify(ids.len(), dv);
@@ -471,11 +540,14 @@ pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize
             }
             hs.dspark.rounds += 1; hs.dspark.tokens += 1 + acc; hs.dspark.secs += td + dt;
             st.cycles += 1; st.hist[acc.min(8)] += 1; st.drafted += k; st.accepted += acc;
+            let (acc, nb) = match fb_tok { Some(x) => x, None => (acc, am[acc]) };
             for j in 0..acc { out.push(drafts[j]); hist.push(drafts[j]); }
-            bonus = am[acc];
+            bonus = nb;
         } else {
             let t1 = Instant::now();
+            let pos_p = e.pos();
             let mut am = e.forward(&[bonus], false, true)?;
+            if diag_pass { log_rows(e, &mut hs, pos_p, &am); }
             let dt = t1.elapsed().as_secs_f64();
             apply_force(&mut am, out.len());
             ctl.obs_plain(dt);

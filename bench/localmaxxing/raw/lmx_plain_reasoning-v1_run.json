@@ -1,0 +1,223 @@
+{
+  "agentFeedback": {
+    "authCommand": "lmx auth --key bhk_...",
+    "authRequired": true,
+    "benchmarkStatus": "completed",
+    "blockedByAuth": true,
+    "canApiValidate": false,
+    "canSubmit": false,
+    "engine": "custom",
+    "message": "Speed-test payload is ready for API validation. API validation and submission require an API key.",
+    "mode": "remote",
+    "nextCommand": "lmx auth --key bhk_...",
+    "outputPath": "runs/thinkingmachines-Inkling-2-Mini/20261130T082054Z.json",
+    "requiresMetrics": false,
+    "status": "ready_for_api_validation",
+    "submissionId": "cmx300yqo00many014rg9g4li",
+    "submissionStatus": "approved",
+    "validationCommand": "lmx speed-test validate-local runs/thinkingmachines-Inkling-2-Mini/20261130T082054Z.json"
+  },
+  "backend": "xpu",
+  "batchSize": 1,
+  "benchmarkMode": "remote",
+  "contextLength": 4096,
+  "detectedEngines": [],
+  "engineCommit": "83288d3",
+  "engineFlags": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "canonicalPromptId": "reasoning-v1",
+    "concurrency": 1,
+    "iterations": 3,
+    "maxTokens": 256,
+    "mode": "remote",
+    "prefixCacheBust": "leading_nonce_per_request",
+    "promptFile": "",
+    "promptSource": "canonical:reasoning-v1",
+    "servedModel": "Inkling-2-Mini",
+    "servedModelSource": "explicit",
+    "stream": true,
+    "timeoutSeconds": 600,
+    "warmup": 1
+  },
+  "engineName": "custom",
+  "engineTimingsRaw": {
+    "timings": {
+      "predicted_ms": 2494.7333969999995,
+      "predicted_n": 256,
+      "predicted_per_second": 102.21533102761443,
+      "prompt_ms": 308.92268,
+      "prompt_n": 285,
+      "prompt_per_second": 922.5609463183473
+    },
+    "usage": {
+      "completion_tokens": 256,
+      "prompt_tokens": 285,
+      "total_tokens": 541
+    }
+  },
+  "engineVersion": "XeInkling 83288d3 + xi-serve",
+  "hardware": {
+    "cpu": "Intel Core i7-8700",
+    "gpuCount": 1,
+    "gpuName": "Intel Arc Pro B60",
+    "hwClass": "DISCRETE_GPU",
+    "os": "Ubuntu 26.04",
+    "ramGb": 64,
+    "vramGb": 24
+  },
+  "hardwareCost": [
+    {
+      "component": "Intel Arc Pro B60",
+      "condition": "NEW",
+      "currency": "JPY",
+      "price": 160000
+    }
+  ],
+  "hardwareSource": "file",
+  "hfId": "thinkingmachines/Inkling-2-Mini",
+  "id": "cmx300yqo00many014rg9g4li",
+  "metricSource": "remote_endpoint",
+  "modelResolution": {
+    "candidates": [
+      {
+        "benchmarkCount": 136,
+        "displayName": "Inkling-2-Mini",
+        "family": "Opt",
+        "hfId": "thinkingmachines/Inkling-2-Mini",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 41,
+        "displayName": "Inkling-2-Mini-GGUF",
+        "family": null,
+        "hfId": "unsloth/Inkling-2-Mini-GGUF",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 3,
+        "displayName": "Inkling-2-Mini-Basalt",
+        "family": null,
+        "hfId": "jesdga/Inkling-2-Mini-Basalt",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 2,
+        "displayName": "Inkling-2-Mini-Uncensored-GGUF",
+        "family": "Llama",
+        "hfId": "AtomicChat/Inkling-2-Mini-Uncensored-GGUF",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 2,
+        "displayName": "Inkling-2-Mini-oQ4e-mtp",
+        "family": null,
+        "hfId": "mlx-community/Inkling-2-Mini-oQ4e-mtp",
+        "params": 26
+      }
+    ],
+    "hfId": "thinkingmachines/Inkling-2-Mini",
+    "searchCommand": "lmx model search Inkling-2-Mini",
+    "searchQuery": "Inkling-2-Mini",
+    "searchQuerySource": "served_model",
+    "servedModel": "Inkling-2-Mini",
+    "servedModelSource": "explicit",
+    "status": "alias"
+  },
+  "modelRevision": "main",
+  "notes": "Single Intel Arc Pro B60 (bought new, JPY 160,000). Custom engine XeInkling (Rust host + SYCL/ESIMD kernels for Xe2), plain greedy decoding: no speculative decoding, no draft model, no MTP, one GPU, no CPU offload. Weights: attention projections INT4, routed experts INT3 (layers 0-19) and MXFP8 (others), dense FP8. Served by xi-serve (OpenAI-compatible, timings = server wall clock). Measured with lmx remote mode on canonical prompt reasoning-v1.",
+  "outputSample": "1. Budget: 412.00\n   - Motor driver: 7 × 18.50 = 129.50\n   - Microcontroller: 7 × 23.75 = 129.50\n   - Shared spool: 27.90\n   - Total spent: 129.50 + 129.50 + 27.90 = 287.90\n   - Remainder: 412.00 − 287.90 = 124.10\n   - Batteries at 6.35 each: 124.10 ÷ 6.35 = 19.56..., so 19 batteries = 120.65, leaving 3.45 left over.\n\n2. Alice is right about torque, Ben is right about speed — they're describing the same physics. A larger wheel gives more torque at the ground (force × radius), but it also means each revolution covers more distance, so the same motor speed produces more ground speed. The tradeoff is torque vs. speed: a bigger wheel trades speed for torque (or vice versa). Gear ratio changes the answer: a higher gear ratio (more reduction) increases torque at the wheel but decreases speed; a lower ratio does the",
+  "outputSha256": "6d8d52a11dda294e3d377c22f1a2ed4bacbf9c192de8a6740043214d13b714ea",
+  "outputText": "1. Budget: 412.00\n   - Motor driver: 7 × 18.50 = 129.50\n   - Microcontroller: 7 × 23.75 = 129.50\n   - Shared spool: 27.90\n   - Total spent: 129.50 + 129.50 + 27.90 = 287.90\n   - Remainder: 412.00 − 287.90 = 124.10\n   - Batteries at 6.35 each: 124.10 ÷ 6.35 = 19.56..., so 19 batteries = 120.65, leaving 3.45 left over.\n\n2. Alice is right about torque, Ben is right about speed — they're describing the same physics. A larger wheel gives more torque at the ground (force × radius), but it also means each revolution covers more distance, so the same motor speed produces more ground speed. The tradeoff is torque vs. speed: a bigger wheel trades speed for torque (or vice versa). Gear ratio changes the answer: a higher gear ratio (more reduction) increases torque at the wheel but decreases speed; a lower ratio does the",
+  "outputTokens": 256,
+  "peakVramGb": 17.1,
+  "prefillTokens": 0,
+  "prompt": "You are helping a small robotics club plan a weekend build. Work through each part carefully and show your reasoning.\n\n1. The club has 7 members and a budget of 412 dollars. A motor driver costs 18.50, a microcontroller 23.75, and each member wants one of each plus a shared 3D-printer spool at 27.90. After buying everything, they split the remainder evenly on batteries priced at 6.35 each. How many batteries can they buy in total, and how much money is left over?\n\n2. Two members disagree about wheel size. Alice says a larger wheel gives more torque at the ground; Ben says it gives more speed. Explain who is right, what tradeoff is actually involved, and how gear ratio changes the answer.\n\n3. Write a short, plain-English procedure (six to nine steps) for safely testing a new motor circuit for the first time, including what to check before applying power.\n\n4. Finally, propose one creative feature for the robot that would be unusual for a club project, and give two concrete risks with how you would mitigate each.\n\nAnswer all four parts in order with clear headings.",
+  "promptSample": "[LocalMaxxing cache-bust nonce: 0a27b7818a4a637733b00072a583c416]\nYou are helping a small robotics club plan a weekend build. Work through each part carefully and show your reasoning.\n\n1. The club has 7 members and a budget of 412 dollars. A motor driver costs 18.50, a microcontroller 23.75, and each member wants one of each plus a shared 3D-printer spool at 27.90. After buying everything, they split the remainder evenly on batteries priced at 6.35 each. How many batteries can they buy in total, and how much money is left over?\n\n2. Two members disagree about wheel size. Alice says a larger wheel gives more torque at the ground; Ben says it gives more speed. Explain who is right, what tradeoff is actually involved, and how gear ratio changes the answer.\n\n3. Write a short, plain-English procedure (six to nine steps) for safely testing a new motor circuit for the first time, including what to check before applying power.\n\n4. Finally, propose one creative feature for the robot that would be unusual for a club project, and give two concrete risks with how you would mitigate each.\n\nAnswer all four parts in order with clear headings.",
+  "promptSha256": "9000edaadb16fc77ab78b39917245a03d4d7585c3ba770cb045a47a0e0683445",
+  "promptTokens": 285,
+  "provenance": {
+    "benchmarkMode": "remote",
+    "cli": "localmaxxing-go",
+    "createdAt": "2026-11-30T08:20:54Z",
+    "metricSource": "remote_endpoint",
+    "timingSource": "client_observed_http",
+    "ttftSource": "stream_first_token"
+  },
+  "quantization": "INT3-INT4-MXFP8",
+  "quantizationResolution": {
+    "cli": "INT3-INT4-MXFP8",
+    "status": "matched",
+    "trusted": "INT3-INT4-MXFP8",
+    "trustedSource": "cli"
+  },
+  "sampleStats": {
+    "tokSOut": {
+      "count": 3,
+      "max": 102.3,
+      "mean": 102.23,
+      "min": 102.2,
+      "p50": 102.2,
+      "stddev": 0.06
+    },
+    "tokSTotal": {
+      "count": 3,
+      "max": 193.1,
+      "mean": 192.67,
+      "min": 192,
+      "p50": 192.9,
+      "stddev": 0.59
+    },
+    "ttftMs": {
+      "count": 3,
+      "max": 311.01,
+      "mean": 309.7,
+      "min": 307.59,
+      "p50": 310.51,
+      "stddev": 1.85
+    }
+  },
+  "samples": [
+    {
+      "iteration": 1,
+      "outputTokens": 256,
+      "promptTokens": 282,
+      "request": 1,
+      "tokSOut": 102.3,
+      "tokSPrefill": 916.8,
+      "ttftMs": 307.59
+    },
+    {
+      "iteration": 2,
+      "outputTokens": 256,
+      "promptTokens": 286,
+      "request": 1,
+      "tokSOut": 102.2,
+      "tokSPrefill": 919.6,
+      "ttftMs": 311.01
+    },
+    {
+      "iteration": 3,
+      "outputTokens": 256,
+      "promptTokens": 285,
+      "request": 1,
+      "tokSOut": 102.2,
+      "tokSPrefill": 917.8,
+      "ttftMs": 310.51
+    }
+  ],
+  "submissionId": "cmx300yqo00many014rg9g4li",
+  "submissionStatus": "approved",
+  "submittedAt": "2026-11-30T08:21:10.750Z",
+  "timingSource": "client_observed_http",
+  "tokSOut": 102.2,
+  "tokSOutSource": "inter_token",
+  "tokSPrefill": 917.8,
+  "tokSPrefillSource": "estimated_from_ttft",
+  "tokSTotal": 192.9,
+  "tokenSources": {
+    "output": "endpoint_usage",
+    "prompt": "endpoint_usage"
+  },
+  "ttftMs": 310.51,
+  "ttftSource": "stream_first_token"
+}

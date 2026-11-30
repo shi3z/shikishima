@@ -106,6 +106,25 @@ impl Engine {
     pub fn discard_pending(&mut self) {
         unsafe { ffi::xik_discard_pending(self.ctx) }
     }
+    /// Top-1 / top-2 softcapped logits of the rows of the last forward / verify (needs XIK_TOP2=1 before the first forward).
+    pub fn top2(&mut self, rows: usize) -> Result<Vec<[f32; 2]>, String> {
+        let mut v = vec![0f32; 2 * rows];
+        if unsafe { ffi::xik_top2(self.ctx, rows as i32, v.as_mut_ptr()) } != 0 { return Err(last_error()); }
+        Ok(v.chunks(2).map(|c| [c[0], c[1]]).collect())
+    }
+    /// Diagnostics: what 0 logits (row-major rows of the last pass, VOCAB 201024 per row), 1 K cache, 2 V cache, 3 / 4 conv-state buffers of a slot.
+    pub fn diag_copy(&mut self, what: i32, slot: i32, offset: usize, n: usize) -> Result<Vec<f32>, String> {
+        let mut v = vec![0f32; n];
+        if unsafe { ffi::xik_diag_copy(self.ctx, what, slot, offset as _, n as _, v.as_mut_ptr()) } != 0 { return Err(last_error()); }
+        Ok(v)
+    }
+    /// Diagnostics (XIK_DIAG_ROUTE=1): the 8 experts chosen for (layer, pass, position).
+    pub fn diag_route(&mut self, layer: i32, pass: i32, pos: i32) -> Option<[i32; 8]> {
+        let mut o = [0i32; 8];
+        if unsafe { ffi::xik_diag_route(self.ctx, layer, pass, pos, o.as_mut_ptr()) } != 0 { return None; }
+        Some(o)
+    }
+    pub fn diag_route_clear(&mut self) { unsafe { ffi::xik_diag_route_clear() } }
     pub fn pending(&self) -> usize {
         unsafe { ffi::xik_pending(self.ctx) as usize }
     }

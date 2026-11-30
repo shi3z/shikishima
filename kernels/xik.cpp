@@ -187,6 +187,10 @@ struct xik_ctx {
   std::chrono::steady_clock::time_point tprev;
 };
 
+// diagnostics: experts chosen per (layer, pass, position), filled only with XIK_DIAG_ROUTE
+static thread_local std::map<std::array<int, 3>, std::array<int32_t, TOPK>> g_diag_route;
+static thread_local float *g_top2 = nullptr;  // [max_tokens][2] top-1 / top-2 logits (XIK_TOP2)
+
 namespace {
 
 #define SUBGROUP16 [[sycl::reqd_sub_group_size(16)]]
@@ -3957,6 +3961,34 @@ static void rr_load(xik_ctx *c, const char *path) {
   c->q.memcpy(g_rep.ids, ids.data(), ids.size() * 4).wait(); c->q.memcpy(g_rep.w, w.data(), w.size() * 4).wait();
   fprintf(stderr, "routing replay: %zu logical visits loaded from %s\n", (size_t)n, path);
 }
+extern "C" int xik_top2(xik_ctx *c, int rows, float *dst) {
+  try { if (!g_top2) throw std::runtime_error("XIK_TOP2 not enabled"); c->q.wait(); c->q.memcpy(dst, g_top2, (size_t)rows * 8).wait(); return 0; }
+  catch (std::exception &e) { g_err = e.what(); return 1; }
+}
+// diagnostics (no effect on the normal path): what 0 logits rows of the last forward/verify (softcapped), 1 K cache of a slot (fp32 out), 2 V cache, 3 / 4 the two
+// ping-pong conv-state buffers of a slot (3 = the one the next pass reads). offset / n in floats.
+extern "C" int xik_diag_copy(xik_ctx *c, int what, int slot, long offset, long n, float *dst) {
+  try {
+    c->q.wait();
+    if (what == 0) { c->q.memcpy(dst, c->logits + offset, (size_t)n * 4).wait(); return 0; }
+    if (slot < 0 || slot >= NSLOT) throw std::runtime_error("bad slot");
+    if (what == 1 && c->kbf16) {
+      std::vector<uint16_t> h((size_t)n); c->q.memcpy(h.data(), reinterpret_cast<uint16_t *>(c->kcache[slot]) + offset, (size_t)n * 2).wait();
+      for (long i = 0; i < n; i++) { uint32_t u = (uint32_t)h[i] << 16; memcpy(dst + i, &u, 4); }
+      return 0;
+    }
+    const float *src = what == 1 ? c->kcache[slot] : what == 2 ? c->vcache[slot] : what == 3 ? c->convst[slot][c->cpar[slot]] : c->convst[slot][c->cpar[slot] ^ 1];
+    c->q.memcpy(dst, src + offset, (size_t)n * 4).wait();
+    return 0;
+  } catch (std::exception &e) { g_err = e.what(); return 1; }
+}
+extern "C" int xik_diag_route(xik_ctx *, int layer, int pass, int pos, int32_t *out) {
+  auto it = g_diag_route.find({layer, pass, pos});
+  if (it == g_diag_route.end()) return 1;
+  for (int k = 0; k < TOPK; k++) out[k] = it->second[k];
+  return 0;
+}
+extern "C" void xik_diag_route_clear() { g_diag_route.clear(); }
 extern "C" int xik_route_dump(xik_ctx *c, const char *path) {
   try {
     c->q.wait();
@@ -4092,6 +4124,34 @@ static void router_fused(xik_ctx *c, const LayerW &lw, bool grp, int32_t *qrec =
         }
       }
       if (pf.n) PF_ISSUE(pf, it.get_global_linear_id(), it.get_global_range(0));
+    });
+  });
+}
+// T > 1 router logits with the arithmetic of router_fused (same lane / K-chunk decomposition and partial order), token per work-group row
+static void router_logits_T(xik_ctx *c, const LayerW &lw, int T) {
+  const uint16_t *W = lw.router; const float *X0 = c->in[0]; float *logit0 = c->tmp1;
+  constexpr int NWG = NE / 2, KB = D / 8, QB = KB / 4;
+  c->q.submit([&](handler &h) {
+    local_accessor<float, 1> red(range<1>(8), h);
+    h.parallel_for(nd_range<1>((size_t)T * NWG * 128, 128), [=](nd_item<1> it) SUBGROUP16 {
+      auto sg = it.get_sub_group();
+      const int lane = sg.get_local_linear_id(), wgt = it.get_group(0), sgid = it.get_local_id(0) / 16;
+      const int t = wgt / NWG, wg = wgt % NWG;
+      const int row = wg * 2 + sgid / 4, q = sgid % 4;
+      const float *X = X0 + (size_t)t * D; float *logit = logit0 + (size_t)t * NE;
+      float acc = 0.f;
+      for (int kb = q * QB + lane; kb < (q + 1) * QB; kb += 16) {
+        vec<float, 4> a = *reinterpret_cast<const vec<float, 4> *>(X + kb * 8);
+        vec<float, 4> b = *reinterpret_cast<const vec<float, 4> *>(X + kb * 8 + 4);
+        vec<uint32_t, 4> w = *reinterpret_cast<const vec<uint32_t, 4> *>(W + (size_t)row * D + kb * 8);
+        float xv[8], wf[8];
+        for (int i = 0; i < 4; i++) { xv[i] = a[i]; xv[4 + i] = b[i]; wf[2 * i] = sycl::bit_cast<float>(w[i] << 16); wf[2 * i + 1] = sycl::bit_cast<float>(w[i] & 0xFFFF0000u); }
+        for (int i = 0; i < 8; i++) acc += wf[i] * xv[i];
+      }
+      float r = reduce_over_group(sg, acc, plus<float>());
+      if (lane == 0) red[sgid] = r;
+      group_barrier(it.get_group());
+      if (lane == 0 && q == 0) logit[row] = ((red[sgid] + red[sgid + 1]) + red[sgid + 2]) + red[sgid + 3];
     });
   });
 }
@@ -6546,6 +6606,38 @@ ESIMD_INLINE simd<float, 16> gemv64_pre(simd<uint32_t, 256> wq, simd<float, 16> 
   s *= sv;
   return s;
 }
+// gemv64_pre for R tokens at once: A rows of tile t at avhR[(t * R + r) * 8 ..], one DPAS with repeat count R per tile (row r == gemv64_pre of token r
+// if the DPAS rows are computed independently; checked bit for bit by xi-diverge)
+template <int R>
+ESIMD_INLINE simd<float, 16 * R> gemv64_preR(simd<uint32_t, 256> wq, simd<float, 16> sv, simd<int32_t, 32 * R> avhR) {
+  simd<float, 16 * R> s = 0.f;
+#pragma unroll
+  for (int t = 0; t < 4; t++) {
+    simd<uint32_t, 64> bq = wq.template select<64, 1>(64 * t);
+    simd<uint32_t, 128> B;
+#pragma unroll
+    for (int q = 0; q < 4; q++) {
+      simd<uint32_t, 16> xq = bq.template select<16, 1>(16 * q);
+      simd<uint32_t, 16> m0 = xq & 0x00FF00FFu, m1 = (xq >> 8) & 0x00FF00FFu;
+      B.template select<16, 1>(16 * (2 * q)) = ((m0 & 0x007F007Fu) << 7) | ((m0 & 0x00800080u) << 8);
+      B.template select<16, 1>(16 * (2 * q + 1)) = ((m1 & 0x007F007Fu) << 7) | ((m1 & 0x00800080u) << 8);
+    }
+    simd<int32_t, 128> bi = B.template bit_cast_view<int32_t>();
+    simd<int32_t, 8 * R> aR = avhR.template select<8 * R, 1>(8 * R * t);
+    constexpr int RH = R > 8 ? 8 : R;
+    simd<float, 16 * R> d;
+#pragma unroll
+    for (int hh = 0; hh < R / RH; hh++) {
+      simd<float, 16 * RH> z = 0.f;
+      simd<int32_t, 8 * RH> ahA = aR.template select<8 * RH, 1>(8 * RH * hh);
+      d.template select<16 * RH, 1>(16 * RH * hh) = xmx::dpas<8, RH, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(z, bi, ahA);
+    }
+    if (t == 0) s = d; else s += d;
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) { simd<float, 16> sr = s.template select<16, 1>(16 * r); simd<float, 16> svr = sv; svr *= 256.0f; sr *= svr; s.template select<16, 1>(16 * r) = sr; }
+  return s;
+}
 ESIMD_INLINE simd<int32_t, 8> pack_v(simd<float, 16> xv, bool fp8) {  // same as pack_a for a register operand
   if (fp8) { simd<sycl::half, 16> xh = xv; return xh.template bit_cast_view<int32_t>(); }
   simd<uint32_t, 16> xb = xv.template bit_cast_view<uint32_t>();
@@ -6845,6 +6937,200 @@ void k_ctl_fused(xik_ctx *c, const CtlFArgs &a, int n) {
   });
 }
 
+// T > 1 controller with the arithmetic of the T == 1 fused kernel, token by token (k_ctl_fused<TV, true>, fp8 weights, preloaded gain / forget tiles): the same
+// n x 9 work-groups and the same two bounded grid barriers per launch; each thread loops over the nt <= TT tokens inside every phase, so weights are read
+// once per launch and every token sees exactly the operations (and order) of a T == 1 call.  Row stride of dest / msg / out / vbuf: D; hp: 1024 per token.
+template <int TV, int TT, bool MR = false>
+void k_ctl_fusedT(xik_ctx *c, const CtlFArgs &a, int n, int nt) {
+  const uint32_t nwg = (uint32_t)n * 9;
+  c->q.parallel_for(nd_range<1>((size_t)nwg * 8, 8), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+    using namespace sycl::ext::intel::esimd;
+    slm_init<8 * TT * 4>();
+    const int wg = (int)it.get_group(0), tid = (int)it.get_local_id(0);
+    const int k = wg / 9, ts = (wg % 9) * 8 + tid;
+    // ---- phase 0: per-token pair norm + ctl_down partials (DPAS per token on the shared expanded weight tile)
+    if (ts < 64) {
+      const int rb0 = ts / 16, t16 = ts % 16;
+      const float *xseg0 = (t16 < 8) ? a.dest[k] : a.msg[k];
+      const int off = (t16 & 7) * 288;
+      float invt[TT];
+#pragma unroll
+      for (int t = 0; t < TT; t++) {
+        if (t < nt) {
+          const float *xseg = xseg0 + (size_t)t * D;
+          simd<float, 32> pp;
+#pragma unroll
+          for (int i = 0; i < 9; i++) { simd<float, 32> v = block_load<float, 32>(xseg + i * 256 + 32 * tid); if (i == 0) pp = v * v; else pp += v * v; }
+          simd<float, 16> h = pp.template select<16, 1>(0) + pp.template select<16, 1>(16);
+          simd<float, 8> h8 = h.template select<8, 1>(0) + h.template select<8, 1>(8);
+          simd<float, 4> h4 = h8.template select<4, 1>(0) + h8.template select<4, 1>(4);
+          simd<float, 2> h2 = h4.template select<2, 1>(0) + h4.template select<2, 1>(2);
+          slm_scalar_store<float>((t * 8 + tid) * 4, h2[0] + h2[1]);
+        }
+      }
+      barrier();
+#pragma unroll
+      for (int t = 0; t < TT; t++) {
+        if (t < nt) {
+          simd<float, 8> sg = slm_block_load<float, 8>(t * 32);
+          simd<float, 4> w4 = sg.template select<4, 1>(0) + sg.template select<4, 1>(4);
+          simd<float, 2> w2 = w4.template select<2, 1>(0) + w4.template select<2, 1>(2);
+          const float ss = w2[0] + w2[1];
+          invt[t] = rsqrt(simd<float, 1>(ss / (float)D + EPS))[0];
+        }
+      }
+      const uint32_t *wp = a.wd[k] + ((size_t)rb0 * 288 + t16 * 18) * 64;
+      simd<float, 16 * TT> acc = 0.f;
+      simd<uint32_t, 384> cur, nxt;
+#pragma unroll
+      for (int i = 0; i < 6; i++) cur.template select<64, 1>(64 * i) = block_load<uint32_t, 64>(wp + (size_t)i * 64);
+#pragma unroll
+      for (int g3 = 0; g3 < 3; g3++) {
+        if (g3 < 2) {
+#pragma unroll
+          for (int i = 0; i < 6; i++) nxt.template select<64, 1>(64 * i) = block_load<uint32_t, 64>(wp + (size_t)((g3 + 1) * 6 + i) * 64);
+        }
+#pragma unroll
+        for (int i = 0; i < 6; i++) {
+          simd<int32_t, 128> bi = ctlx::unpack_fp8(cur.template select<64, 1>(64 * i));
+          if constexpr (MR) {
+            simd<int32_t, 8 * TT> aR = 0;
+#pragma unroll
+            for (int t = 0; t < TT; t++) {
+              if (t < nt) {
+                simd<float, 16> xv; xv.copy_from(xseg0 + (size_t)t * D + off + 16 * (g3 * 6 + i));
+                xv = ctlx::rbf16(xv * invt[t]);
+                aR.template select<8, 1>(8 * t) = ctlx::pack_v(xv, true);
+              }
+            }
+            constexpr int RH = TT > 8 ? 8 : TT;
+#pragma unroll
+            for (int hh = 0; hh < TT / RH; hh++) {
+              simd<float, 16 * RH> ah = acc.template select<16 * RH, 1>(16 * RH * hh);
+              simd<int32_t, 8 * RH> ahA = aR.template select<8 * RH, 1>(8 * RH * hh);
+              acc.template select<16 * RH, 1>(16 * RH * hh) = xmx::dpas<8, RH, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(ah, bi, ahA);
+            }
+          } else {
+#pragma unroll
+          for (int t = 0; t < TT; t++) {
+            if (t < nt) {
+              simd<float, 16> xv; xv.copy_from(xseg0 + (size_t)t * D + off + 16 * (g3 * 6 + i));
+              xv = ctlx::rbf16(xv * invt[t]);
+              simd<int32_t, 8> a8 = ctlx::pack_v(xv, true);
+              simd<float, 16> at = acc.template select<16, 1>(16 * t);
+              acc.template select<16, 1>(16 * t) = xmx::dpas<8, 1, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(at, bi, a8);
+            }
+          }
+          }
+        }
+        if (g3 < 2) cur = nxt;
+      }
+#pragma unroll
+      for (int t = 0; t < TT; t++) if (t < nt) { simd<float, 16> at = acc.template select<16, 1>(16 * t); at.copy_to(a.hp[k] + (size_t)t * 1024 + ts * 16); }
+    }
+    GRID_BARRIER(a.base + nwg)
+    // gain / forget tiles and row scales of both units (token independent)
+    simd<uint32_t, 256> pwg[2], pwf[2]; simd<float, 16> psg[2], psf[2];
+#pragma unroll
+    for (int u = 0; u < 2; u++) {
+      const int rb = ts + 72 * u;
+#pragma unroll
+      for (int q = 0; q < 4; q++) {
+        pwg[u].template select<64, 1>(64 * q) = block_load<uint32_t, 64>(a.wg[k] + (size_t)rb * 4 * 64 + (size_t)q * 64);
+        pwf[u].template select<64, 1>(64 * q) = block_load<uint32_t, 64>(a.wf[k] + (size_t)rb * 4 * 64 + (size_t)q * 64);
+      }
+      psg[u].copy_from(a.sg[k] + rb * 16); psf[u].copy_from(a.sf[k] + rb * 16);
+    }
+    // ---- phase 1, per token: hid (16 partials per row block in order, scale, bf16) -> gain / forget GEMV -> tanh blend -> vbuf
+    if constexpr (MR) {
+      simd<int32_t, 32 * TT> avhR = 0;  // [tile][token][8]
+      for (int t = 0; t < nt; t++) {
+#pragma unroll
+        for (int rb = 0; rb < 4; rb++) {
+          simd<float, 256> hpv;
+#pragma unroll
+          for (int q4 = 0; q4 < 4; q4++) hpv.template select<64, 1>(64 * q4) = block_load<float, 64>(a.hp[k] + (size_t)t * 1024 + rb * 256 + q4 * 64, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::cached>, alignment<16>});
+          simd<float, 16> sum = hpv.template select<16, 1>(0);
+#pragma unroll
+          for (int j = 1; j < 16; j++) sum += hpv.template select<16, 1>(16 * j);
+          { simd<float, 16> sv; sv.copy_from(a.sd[k] + rb * 16); sv *= 256.0f; sum *= sv; }
+          sum = ctlx::rbf16(sum);
+          avhR.template select<8, 1>(8 * (rb * TT + t)) = ctlx::pack_v(sum, true);
+        }
+      }
+#pragma unroll
+      for (int u = 0; u < 2; u++) {
+        const int rb = ts + 72 * u;
+        simd<float, 16 * TT> gR = ctlx::gemv64_preR<TT>(pwg[u], psg[u], avhR), fR = ctlx::gemv64_preR<TT>(pwf[u], psf[u], avhR);
+        for (int t = 0; t < nt; t++) {
+          simd<float, 16> g = gR.template select<16, 1>(16 * t), f = fR.template select<16, 1>(16 * t), de, ms;
+          de.copy_from(a.dest[k] + (size_t)t * D + rb * 16); ms.copy_from(a.msg[k] + (size_t)t * D + rb * 16);
+          simd<float, 16> tf = ctlx::th<TV>(f), tg = ctlx::th<TV>(g);
+          simd<float, 16> m1 = (1.0f - tf) * de, m2 = tg * ms;
+          simd<float, 16> vv = m1 + m2;
+          vv.copy_to(a.vbuf[k] + (size_t)t * D + rb * 16);
+        }
+      }
+    } else
+    for (int t = 0; t < nt; t++) {
+      simd<int32_t, 32> avh;
+#pragma unroll
+      for (int rb = 0; rb < 4; rb++) {
+        simd<float, 256> hpv;
+#pragma unroll
+        for (int q4 = 0; q4 < 4; q4++) hpv.template select<64, 1>(64 * q4) = block_load<float, 64>(a.hp[k] + (size_t)t * 1024 + rb * 256 + q4 * 64, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::cached>, alignment<16>});
+        simd<float, 16> sum = hpv.template select<16, 1>(0);
+#pragma unroll
+        for (int j = 1; j < 16; j++) sum += hpv.template select<16, 1>(16 * j);
+        { simd<float, 16> sv; sv.copy_from(a.sd[k] + rb * 16); sv *= 256.0f; sum *= sv; }
+        sum = ctlx::rbf16(sum);
+        avh.template select<8, 1>(8 * rb) = ctlx::pack_v(sum, true);
+      }
+#pragma unroll
+      for (int u = 0; u < 2; u++) {
+        const int rb = ts + 72 * u;
+        simd<float, 16> g = ctlx::gemv64_pre(pwg[u], psg[u], avh), f = ctlx::gemv64_pre(pwf[u], psf[u], avh), de, ms;
+        de.copy_from(a.dest[k] + (size_t)t * D + rb * 16); ms.copy_from(a.msg[k] + (size_t)t * D + rb * 16);
+        simd<float, 16> tf = ctlx::th<TV>(f), tg = ctlx::th<TV>(g);
+        simd<float, 16> m1 = (1.0f - tf) * de, m2 = tg * ms;
+        simd<float, 16> vv = m1 + m2;
+        vv.copy_to(a.vbuf[k] + (size_t)t * D + rb * 16);
+      }
+    }
+    GRID_BARRIER(a.base + 2u * nwg)
+    // ---- phase 2, per token: sum of squares in the order of the T == 1 kernel (8 lane-slice partials of the 256-lane accumulator, exchanged in SLM)
+    for (int t = 0; t < nt; t++) {
+      const float *vb = a.vbuf[k] + (size_t)t * D;
+      simd<float, 32> pp;
+#pragma unroll
+      for (int i = 0; i < 9; i++) { simd<float, 32> v = block_load<float, 32>(vb + i * 256 + 32 * tid, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::cached>, alignment<16>}); if (i == 0) pp = v * v; else pp += v * v; }
+      simd<float, 16> h = pp.template select<16, 1>(0) + pp.template select<16, 1>(16);
+      simd<float, 8> h8 = h.template select<8, 1>(0) + h.template select<8, 1>(8);
+      simd<float, 4> h4 = h8.template select<4, 1>(0) + h8.template select<4, 1>(4);
+      simd<float, 2> h2 = h4.template select<2, 1>(0) + h4.template select<2, 1>(2);
+      slm_scalar_store<float>((t * 8 + tid) * 4, h2[0] + h2[1]);
+    }
+    barrier();
+    for (int t = 0; t < nt; t++) {
+      simd<float, 8> sg = slm_block_load<float, 8>(t * 32);
+      simd<float, 4> w4 = sg.template select<4, 1>(0) + sg.template select<4, 1>(4);
+      simd<float, 2> w2 = w4.template select<2, 1>(0) + w4.template select<2, 1>(2);
+      const float ss = w2[0] + w2[1];
+      const float inv_ = rsqrt(simd<float, 1>(ss / (float)D + EPS))[0];
+#pragma unroll
+      for (int u = 0; u < 2; u++) {
+        const int rb = ts + 72 * u;
+        simd<float, 16> vcur = block_load<float, 16>(a.vbuf[k] + (size_t)t * D + rb * 16, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::cached>, alignment<16>});
+        simd<uint16_t, 16> wb; wb.copy_from(a.nw[k] + rb * 16);
+        simd<uint32_t, 16> wu = wb; wu <<= 16;
+        simd<float, 16> w = wu.template bit_cast_view<float>();
+        simd<float, 16> o = ctlx::rbf16(vcur * inv_ * w);
+        o.copy_to(a.out[k] + (size_t)t * D + rb * 16);
+      }
+    }
+  });
+}
+
 // error statistics of the fused tail against the SYCL k_blend path (XIK_CTL_CHECK=1)
 struct CtlChk { double n = 0, mism = 0, maxabs = 0, maxulp = 0; long calls = 0; };
 static thread_local CtlChk g_chk;
@@ -6869,6 +7155,41 @@ void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **
   g2.cls = 1;
   static const int ctl_mode = getenv("XIK_CTL_FUSED") ? atoi(getenv("XIK_CTL_FUSED")) : 3;  // default 3 (T == 1 only; APPROXIMATE: exp/inv tanh, K-split order of the down GEMV differs by rounding); XIK_CTL_FUSED=0 restores the SYCL controller chain  // 0 off, 1 fused tail, 2 tail + compare, 3 fully fused (pairnorm + down + tail), 4 fully fused + compare
   static const int ctl_tv = getenv("XIK_CTL_TANH") ? atoi(getenv("XIK_CTL_TANH")) : 0;
+  // XIK_CTL_T=1: T > 1 calls run the T == 1 fused arithmetic token by token (k_ctl_fusedT), so verify passes match plain decoding bit for bit
+  static const bool ctl_t_on = getenv("XIK_CTL_T") && atoi(getenv("XIK_CTL_T")) != 0;
+  if (ctl_t_on && ctl_mode >= 3 && ctl_mode != 4 && T > 1 && n <= 3) {
+    bool ok = true;
+    for (int j = 0; j < n; j++) ok = ok && g_fp8_scale.count(lw.ctl_gain[cid[j]]) && g_fp8_scale.count(lw.ctl_forget[cid[j]]) && g_fp8_scale.count(lw.ctl_down[cid[j]]);
+    if (ok) {
+      thread_local uint32_t *barT = nullptr, *errT = nullptr; thread_local float *vbT = nullptr, *hpT = nullptr; thread_local uint32_t expT = 0;
+      constexpr int TTC = 16;
+      if (!barT) {
+        barT = sycl::malloc_device<uint32_t>(64, c->q.q); errT = barT + 32; c->q.memset(barT, 0, 256).wait();
+        vbT = sycl::malloc_device<float>((size_t)3 * TTC * D, c->q.q); hpT = sycl::malloc_device<float>((size_t)3 * TTC * 1024, c->q.q);
+      }
+      static const int ctl_tv2 = getenv("XIK_CTL_TANH") ? atoi(getenv("XIK_CTL_TANH")) : 0;
+      static const int ctl_t_mode = atoi(getenv("XIK_CTL_T"));
+      const int chunk = ctl_t_mode >= 2 ? (T <= 4 ? 4 : T <= 8 ? 8 : 16) : 8;
+      for (int t0 = 0; t0 < T; t0 += chunk) {
+        const int nt = std::min(chunk, T - t0);
+        CtlFArgs fa{};
+        for (int j = 0; j < n; j++) {
+          fa.wg[j] = reinterpret_cast<const uint32_t *>(lw.ctl_gain[cid[j]]); fa.wf[j] = reinterpret_cast<const uint32_t *>(lw.ctl_forget[cid[j]]);
+          fa.wd[j] = reinterpret_cast<const uint32_t *>(lw.ctl_down[cid[j]]);
+          fa.sg[j] = g_fp8_scale[lw.ctl_gain[cid[j]]]; fa.sf[j] = g_fp8_scale[lw.ctl_forget[cid[j]]]; fa.sd[j] = g_fp8_scale[lw.ctl_down[cid[j]]];
+          fa.dest[j] = dest[j] + (size_t)t0 * D; fa.msg[j] = msg[j] + (size_t)t0 * D; fa.nw[j] = nw[j]; fa.out[j] = out[j] + (size_t)t0 * D;
+          fa.vbuf[j] = vbT + (size_t)j * TTC * D; fa.hp[j] = hpT + (size_t)j * TTC * 1024;
+        }
+        fa.bar = barT; fa.err = errT; fa.dbg = 0; fa.ts = nullptr;
+        fa.base = expT; expT += 2u * (uint32_t)n * 9;
+        if (ctl_t_mode >= 2) {
+          if (ctl_tv2 == 2) { if (chunk == 4) k_ctl_fusedT<2, 4, true>(c, fa, n, nt); else if (chunk == 8) k_ctl_fusedT<2, 8, true>(c, fa, n, nt); else k_ctl_fusedT<2, 16, true>(c, fa, n, nt); }
+          else { if (chunk == 4) k_ctl_fusedT<0, 4, true>(c, fa, n, nt); else if (chunk == 8) k_ctl_fusedT<0, 8, true>(c, fa, n, nt); else k_ctl_fusedT<0, 16, true>(c, fa, n, nt); }
+        } else { if (ctl_tv2 == 2) k_ctl_fusedT<2, 8>(c, fa, n, nt); else k_ctl_fusedT<0, 8>(c, fa, n, nt); }
+      }
+      return;
+    }
+  }
   const bool fused = ctl_mode && T == 1 && n <= 3;
   const bool full = fused && ctl_mode >= 3;
   if (!full) {
@@ -7187,10 +7508,19 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
   const bool fused_grp = rfuse && rgrp && T == 1 && !fr && !rr_active && !abl_mask();
   if (rfuse && T == 1 && !fr && !rr_active && !abl_mask()) { if (pfon && pf_nl >= 0) pf_set(g_ablk[pf_nl], 0, pf_ro); router_fused(c, lw, fused_grp, (fused_grp && lw.w3p) ? p3_bufs(c).aq1 : nullptr); }
   else {
-    gemv_bf16_old(c, lw.router, c->in[0], D, c->tmp1, NE, NE, D, T, false);
+    static const bool rtr_t = getenv("XIK_RTR_T") && atoi(getenv("XIK_RTR_T")) != 0;  // T > 1 logits with the router_fused arithmetic (bit-identical to T == 1)
+    if (rtr_t && rfuse && T > 1 && !fr && !rr_active && !abl_mask()) router_logits_T(c, lw, T);
+    else gemv_bf16_old(c, lw.router, c->in[0], D, c->tmp1, NE, NE, D, T, false);
     if (fr) k_route_fused1(c, lw); else k_router(c, lw, T);
   }
   phase(c, P_MOE_ROUTE);
+  {
+    static const bool droute = getenv("XIK_DIAG_ROUTE") != nullptr;  // diagnostic only: host copy of the chosen experts of every token (host sync per layer)
+    if (droute) {
+      std::vector<int32_t> r((size_t)T * TOPK); c->q.wait(); c->q.memcpy(r.data(), c->ridx, r.size() * 4).wait();
+      for (int t = 0; t < T; t++) { std::array<int32_t, TOPK> a; for (int k = 0; k < TOPK; k++) a[k] = r[t * TOPK + k]; g_diag_route[{layer, pass, pos0 + t}] = a; }
+    }
+  }
   {
     static const bool rstat = getenv("XIK_ROUTE_STATS") != nullptr;  // diagnostic: distinct experts / tokens per expert of every MoE call with T > 1 (host sync per call)
     if (rstat && T > 1) {
@@ -7289,6 +7619,22 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
 
 }  // namespace
 
+// near-tie diagnostics / fallback (XIK_TOP2=1): largest and second largest softcapped logit of every row (ties -> both equal), after k_softcap_argmax
+static bool top2_on() { static const bool on = getenv("XIK_TOP2") && atoi(getenv("XIK_TOP2")); return on; }
+static void k_top2(xik_ctx *c, int rows) {
+  if (!g_top2) g_top2 = sycl::malloc_device<float>((size_t)2 * c->max_tokens, c->q.q);
+  const float *lg = c->logits; float *o = g_top2;
+  c->q.parallel_for(nd_range<1>((size_t)rows * 1024, 1024), [=](nd_item<1> it) {
+    int r = it.get_group(0), l = it.get_local_id(0);
+    auto g = it.get_group();
+    float b1 = -3.0e38f, b2 = -3.0e38f;
+    for (int i = l; i < VOCAB_U; i += 1024) { float v = lg[(size_t)r * VOCAB + i]; if (v > b1) { b2 = b1; b1 = v; } else if (v > b2) b2 = v; }
+    float m1 = reduce_over_group(g, b1, maximum<float>());
+    int nm = reduce_over_group(g, b1 == m1 ? 1 : 0, plus<int>());
+    float m2 = reduce_over_group(g, b1 == m1 ? b2 : b1, maximum<float>());
+    if (l == 0) { o[2 * r] = m1; o[2 * r + 1] = nm > 1 ? m1 : m2; }
+  });
+}
 static void enqueue_body(xik_ctx *c, int T, int rows, bool out_argmax, int pos0) {
     Fwd f;
     for (int i = 9; i >= 0; i--) f.freel.push_back(c->pool[i]);
@@ -7372,6 +7718,7 @@ static void enqueue_body(xik_ctx *c, int T, int rows, bool out_argmax, int pos0)
     if (as_on()) as_rec(c, 0, 4, hx, D, rows);
     head_gemv(c, hx, D, c->logits, rows, false, ksd_head, 3);
     k_softcap_argmax(c, rows);
+    if (top2_on()) k_top2(c, rows);
     phase(c, P_HEAD);
 }
 
@@ -7453,7 +7800,7 @@ static int xik_verify_impl(xik_ctx *c, const int32_t *ids, int T, int32_t *out_a
 
 static int xik_commit_impl(xik_ctx *c, int n) {
   try {
-    if (n < 1 || n > c->pend_T) throw std::runtime_error("bad commit count");
+    if (n < 0 || n > c->pend_T) throw std::runtime_error("bad commit count");  // n == 0: drop the whole verify (conv state copied unchanged)
     for (int sl = 0; sl < NSLOT; sl++) k_commit_slot(c, sl, n);
     c->q.wait();
     c->pos += n;

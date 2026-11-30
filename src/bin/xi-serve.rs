@@ -64,6 +64,9 @@ fn chat(srv: &mut Srv, s: &mut TcpStream, body: &str) {
         let _ = s.flush();
     }
     srv.e.reset();
+    let t_start = std::time::Instant::now();
+    let mut prefill_ms = 0.0f64;
+    let (mut draft_n, mut draft_acc) = (0usize, 0usize);
     let mut emitted = String::new();
     let mut finish = "length";
     let mut spec_stats = serde_json::Value::Null;
@@ -91,6 +94,7 @@ fn chat(srv: &mut Srv, s: &mut TcpStream, body: &str) {
         if cut.is_some() || stopped { finish = "stop"; }
         let drafted = hs.copy_diag.k_sum + hs.dspark_diag.k_sum;
         let accepted = hs.copy_diag.acc_sum + hs.dspark_diag.acc_sum;
+        prefill_ms = hs.prefill_secs * 1e3; draft_n = drafted; draft_acc = accepted;
         spec_stats = serde_json::json!({"draft_tokens": drafted, "accepted_tokens": accepted,
             "copy": {"rounds": hs.copy_diag.rounds, "draft": hs.copy_diag.k_sum, "accepted": hs.copy_diag.acc_sum},
             "dspark": {"rounds": hs.dspark_diag.rounds, "draft": hs.dspark_diag.k_sum, "accepted": hs.dspark_diag.acc_sum},
@@ -100,6 +104,7 @@ fn chat(srv: &mut Srv, s: &mut TcpStream, body: &str) {
     } else {
         let mut out: Vec<u32> = vec![];
         let mut cur = match e.prefill(&ids) { Ok(t) => t, Err(e2) => { if !stream { err(s, "500 Internal Server Error", &e2); } return; } };
+        prefill_ms = t_start.elapsed().as_secs_f64() * 1e3;
         loop {
             if stop.contains(&cur) { finish = "stop"; break; }
             out.push(cur as u32);
@@ -113,17 +118,24 @@ fn chat(srv: &mut Srv, s: &mut TcpStream, body: &str) {
     let text = tok.decode(&out, true).unwrap_or_default();
     let mut usage = serde_json::json!({"prompt_tokens": ids.len(), "completion_tokens": out.len(), "total_tokens": ids.len() + out.len()});
     if !spec_stats.is_null() { usage["xi_spec"] = spec_stats; }
+    // llama.cpp-style per-request engine timings (server-side wall clock; predicted_* covers the decode after the first token)
+    let total_ms = t_start.elapsed().as_secs_f64() * 1e3;
+    let pred_ms = (total_ms - prefill_ms).max(1e-3);
+    let mut timings = serde_json::json!({"prompt_n": ids.len(), "prompt_ms": prefill_ms, "prompt_per_second": ids.len() as f64 / (prefill_ms / 1e3).max(1e-9),
+        "predicted_n": out.len(), "predicted_ms": pred_ms, "predicted_per_second": out.len().saturating_sub(1) as f64 / (pred_ms / 1e3)});
+    if spec { timings["draft_n"] = serde_json::json!(draft_n); timings["draft_n_accepted"] = serde_json::json!(draft_acc); }
     if stream {
         if text.len() > emitted.len() && text.starts_with(&emitted) {
             let _ = write!(s, "data: {}\n\n", chunk(serde_json::json!({"content": &text[emitted.len()..]}), None));
         }
         let mut last = chunk(serde_json::json!({}), Some(finish));
         last["usage"] = usage;
+        last["timings"] = timings;
         let _ = write!(s, "data: {}\n\ndata: [DONE]\n\n", last);
         let _ = s.flush();
     } else {
         let resp = serde_json::json!({"id": id, "object": "chat.completion", "created": created, "model": model,
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}], "usage": usage});
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}], "usage": usage, "timings": timings});
         send(s, "200 OK", "application/json", &resp.to_string());
     }
 }

@@ -392,11 +392,16 @@ fn main() {
             e.reset();
             let t1 = Instant::now();
             let (toks, tpre) = if hybrid {
-                let (o, _st, hs) = xeinkling::spec::generate_hybrid(&mut e, &ids, n, blk, 31, true).unwrap();
+                // XI_MAX_COPY=0: DSpark only; XI_NO_DSPARK=1: prompt copy only; XI_NEARTIE=tau: near-tie fallback (spec.rs)
+                let max_copy: usize = std::env::var("XI_MAX_COPY").ok().and_then(|v| v.parse().ok()).unwrap_or(31);
+                let use_dspark = std::env::var("XI_NO_DSPARK").map(|v| v != "1").unwrap_or(true);
+                let (o, _st, hs) = xeinkling::spec::generate_hybrid(&mut e, &ids, n, blk, max_copy, use_dspark).unwrap();
                 if rep == reps {
                     eprintln!("{}", hs.copy_diag.report("copy  "));
                     eprintln!("{}", hs.dspark_diag.report("dspark"));
                     eprintln!("plain: rounds {} | copy rounds {} | dspark rounds {}", hs.plain.rounds, hs.copy.rounds, hs.dspark.rounds);
+                    eprintln!("accepted: copy {} dspark {} | near-tie fallbacks {} (T=1 changed the token {}, accepted tokens given up {}, {:.1} ms)", hs.copy_diag.acc_sum, hs.dspark_diag.acc_sum, hs.fallbacks, hs.fallback_changed, hs.fallback_lost, hs.fallback_secs * 1e3);
+                    if let Ok(pth) = std::env::var("XI_DUMP_HYB") { std::fs::write(pth, o.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")).unwrap(); }
                 }
                 (o.len(), hs.prefill_secs)
             } else if spec {
@@ -405,7 +410,9 @@ fn main() {
                 let tp = Instant::now();
                 let mut cur = e.prefill(&ids).unwrap();
                 let tpre = tp.elapsed().as_secs_f64();
-                for _ in 1..n { cur = e.forward(&[cur], false, true).unwrap()[0]; if e.pending() > 128 { e.discard_pending(); } }
+                let mut po = vec![cur];
+                for _ in 1..n { cur = e.forward(&[cur], false, true).unwrap()[0]; po.push(cur); if e.pending() > 128 { e.discard_pending(); } }
+                if rep == reps { if let Ok(pth) = std::env::var("XI_DUMP_PLAIN") { std::fs::write(pth, po.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")).unwrap(); } }
                 (n, tpre)
             };
             let t = t1.elapsed().as_secs_f64();
