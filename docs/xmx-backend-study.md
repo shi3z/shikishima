@@ -284,3 +284,20 @@ Hybrid 6 tasks with the current defaults (`build_exp110`, two independent runs, 
 
 **Expansion.** e4m3 -> fp16 bits (value * 2^-8) per dword of four fp8 weights: previously byte split (and, shift + and), then per half `((m & 0x007F007F) << 7) | ((m & 0x00800080) << 8)` (13 instructions per dword); now `v0 = (x << 7) & 0x7F807F80`, `v1 = (x >> 1) & 0x7F807F80` (all 8 bits of bytes 0 / 2 resp. 1 / 3 in bits 7..14 of each half) and `v + (v & 0x40004000)` (the sign, now in bit 14, is carried into the empty bit 15): 8 instructions per dword, bit-identical (plain and Hybrid output identical). Pass times unchanged (T = 1 / 8 / 16: 9.0 / 21.6 / 32.1 ms): the MXFP8 expert kernel is not limited by the expansion ALU.
 **Configuration sweep at T = 8 / 16 (ms):** current 21.7 / 32.1; `XIK_FP8_CFG` 2 / 3 / 4 / 5: 22.4 / 33.7, 22.1 / 33.2, 21.7 / 32.3, 22.2 / 33.1; prefetch `XIK_FP8_PF` 1 / 2: 21.6 / 32.2, 21.7 / 32.3; work-group 8: 21.6 / 32.1; K split `XIK_FP8_KS` 4: 22.5 / 33.9, **1: 21.2 / 31.3**. Without the K split (each thread streams the whole K of its row block, no partial outputs): plain and Hybrid output identical, plain decode 108.62 / 108.28, 108.27 / 108.41 vs 107.40 / 107.06, 107.41 / 107.40 (+1 %). `XIK_FP8_KS` default 1.
+
+**Official numbers at commit 7ba66dc (6 tasks x 5, decode-only, one B60 per run):** K3x plain 108.35 / 108.36 / 108.34 / 108.19 / 107.56 / 107.54, geo-mean **108.06 tok/s**; K1 94.14 / 94.17 / 94.11 / 93.67 / 93.35 / 93.36, geo-mean 93.80; Hybrid (K3x, `--bench 5`) code 150.5, history 111.0, prose 105.5, repeat 327.9, edit_py 378.1, jsonl 165.2, geo-mean 181.8.
+
+## 25. MXFP8 experts: where the time goes (correction of the "66 %" estimate)
+
+The 66 % figure of section 23 was an estimate: it applied the distinct-expert count measured on the planar layers of a Hybrid run (29 per call) to the MXFP8 layers of a `--loop-pass` run, whose routing differs. Measured directly (`--bench-moe` with `XIK_BENCH_LAYER=20`, cold weights rotated over the four MXFP8 layers, GPU timestamps, logical bytes = weights + E8M0 scales of the distinct experts; one B60):
+
+| stage (`XIK_F8ABL`) | T=1 w13 | T=1 w2 | T=8 w13 | T=8 w2 |
+|---|---|---|---|---|
+| full kernel (0) | 110.0 us, 398 GB/s | 58.5 us, 374 GB/s | 759 us, 440 GB/s | 401 us, 417 GB/s |
+| load only (1) | 106.8, 410 | 58.7, 373 | 762, 438 | 401, 416 |
+| load + scale (2) | 106.6, 411 | 58.8, 372 | 762, 439 | 402, 416 |
+| load + expand (3) | 107.4, 408 | 59.2, 370 | 767, 435 | 407, 410 |
+| load + expand + DPAS, no scale (4) | 105.5, 415 | 58.1, 377 | 750, 445 | 394, 424 |
+| GRF-resident expand + DPAS, no weight loads (5) | 27.8 | 26.5 | 93.6 | 91.6 |
+
+(T = 1: 8 distinct experts, 43.8 / 21.9 MB; T = 8 synthetic routing: 333.9 / 167.0 MB.) Every stage that streams the weights takes the time of the load-only kernel; compute without weight traffic (stage 5) is 25 % (T = 1) to 12 % (T = 8 w13) of it. The MXFP8 expert kernel is DRAM-bound at 87-96 % of the 456 GB/s peak (82 % for the short T = 1 w2 stream), like the planar kernel; expansion, scale and DPAS are fully hidden, which is why the 13 -> 8 instruction expansion and the configuration sweep changed nothing. Its time in a pass is set by the bytes of the distinct experts it has to stream (8 bits per weight in layers 20-23), not by its efficiency. Ablation variants are timing-only (wrong numbers), selected by `XIK_F8ABL`; the dead-code check was done by folding every loaded / computed word into the output.

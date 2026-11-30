@@ -2454,7 +2454,9 @@ inline es::simd<uint32_t, 16> fp8_pair(es::simd<uint32_t, 16> m) {
   return ((m & 0x007F007Fu) << 7) | ((m & 0x00800080u) << 8);
 }
 
-template <int R, int NB, int PF, int PW = 0, int PS = 0>
+// ABL (timing-only ablations of the MXFP8 expert kernel, wrong numbers): 1 load only, 2 load + scale, 3 load + expand, 4 load + expand + DPAS (no
+// scale), 5 GRF-resident expand + DPAS (weights loaded once, no further weight loads); every loaded / computed value is folded into the output (no DCE)
+template <int R, int NB, int PF, int PW = 0, int PS = 0, int ABL = 0>
 ESIMD_INLINE void moe_fp8_body(const uint32_t *wp, const uint32_t *sp, const sycl::half *X16, int ldx, bool w13,
                                const int32_t *ids, int cnt, int nst, float *Y, int ldy, int rb, size_t wst = 256, size_t sst = 8) {
   using namespace es;
@@ -2468,7 +2470,9 @@ ESIMD_INLINE void moe_fp8_body(const uint32_t *wp, const uint32_t *sp, const syc
   simd<uint32_t, 256> wb[NB];
   simd<uint32_t, 8> sb[NB];
   simd<uint32_t, 32 * R> xb[NB];
+  simd<uint32_t, 16> chk = 0;
   auto load = [&](int u, int s) {
+    if constexpr (ABL == 5) { if (s >= NB) return; }
 #pragma unroll
     for (int h = 0; h < 4; h++) {
       simd<uint32_t, 64> t0 = ldp<PW, 64>(wp + (size_t)s * wst + h * 64);
@@ -2493,6 +2497,36 @@ ESIMD_INLINE void moe_fp8_body(const uint32_t *wp, const uint32_t *sp, const syc
     for (int u = 0; u < NB; u++) {
       int s = s0 + u;
       if (s < nst) {
+        if constexpr (ABL == 1 || ABL == 2 || ABL == 3) {
+          simd<uint32_t, 16> f = wb[u].template select<16, 1>(0);
+#pragma unroll
+          for (int i = 1; i < 16; i++) f ^= wb[u].template select<16, 1>(16 * i);
+#pragma unroll
+          for (int r = 0; r < R; r++) f ^= xb[u].template select<16, 1>(32 * r) ^ xb[u].template select<16, 1>(32 * r + 16);
+          f.template select<8, 1>(0) ^= sb[u];
+          chk ^= f;
+          if constexpr (ABL == 2) {
+            simd<uint8_t, 32> s8b = sb[u].template bit_cast_view<uint8_t>();
+#pragma unroll
+            for (int blk = 0; blk < 2; blk++) {
+              simd<uint32_t, 16> sw = convert<uint32_t>(simd<uint8_t, 16>(s8b.template select<16, 1>(16 * blk)));
+              simd<uint32_t, 16> sbits = (sw + 8u) << 23;
+              simd<float, 16> sc = sbits.template bit_cast_view<float>();
+#pragma unroll
+              for (int r = 0; r < R; r++) acc.template select<16, 1>(16 * r) += sc;
+            }
+          }
+          if constexpr (ABL == 3) {
+#pragma unroll
+            for (int t = 0; t < 4; t++)
+#pragma unroll
+              for (int q = 0; q < 4; q++) {
+                simd<uint32_t, 16> xq = wb[u].template select<16, 1>(64 * t + 16 * q);
+                simd<uint32_t, 16> v0 = (xq << 7) & 0x7F807F80u, v1 = (xq >> 1) & 0x7F807F80u;
+                chk += (v0 + (v0 & 0x40004000u)) ^ (v1 + (v1 & 0x40004000u));
+              }
+          }
+        } else {
         simd<uint8_t, 32> s8 = sb[u].template bit_cast_view<uint8_t>();
 #pragma unroll
         for (int blk = 0; blk < 2; blk++) {
@@ -2521,8 +2555,14 @@ ESIMD_INLINE void moe_fp8_body(const uint32_t *wp, const uint32_t *sp, const syc
           simd<uint32_t, 16> sw = convert<uint32_t>(sc8);
           simd<uint32_t, 16> sbits = (sw + 8u) << 23;  // 2^(s - 127) * 2^8
           simd<float, 16> sc = sbits.template bit_cast_view<float>();
+          if constexpr (ABL == 4 || ABL == 5) {
+#pragma unroll
+            for (int r = 0; r < R; r++) acc.template select<16, 1>(16 * r) += res.template select<16, 1>(16 * r);
+          } else {
 #pragma unroll
           for (int r = 0; r < R; r++) acc.template select<16, 1>(16 * r) += res.template select<16, 1>(16 * r) * sc;
+          }
+        }
         }
         if constexpr (PF > 0) {
           if (s + NB + PF < nst) {
@@ -2534,6 +2574,7 @@ ESIMD_INLINE void moe_fp8_body(const uint32_t *wp, const uint32_t *sp, const syc
       }
     }
   }
+  if constexpr (ABL >= 1 && ABL <= 3) acc.template select<16, 1>(0) += chk.template bit_cast_view<float>();
 #pragma unroll
   for (int r = 0; r < R; r++)
     if (r < cnt) {
@@ -2613,7 +2654,7 @@ static int fp8_ks() { static const int v = getenv("XIK_FP8_KS") ? atoi(getenv("X
 static int fp8_pf() { static const int v = getenv("XIK_FP8_PF") ? atoi(getenv("XIK_FP8_PF")) : 0; return v; }
 static int fp8_cfg() { static const int v = getenv("XIK_FP8_CFG") ? atoi(getenv("XIK_FP8_CFG")) : 1; return v; }
 
-template <int NB, bool G256, int PF = 0, int PW = 0, int PS = 0>
+template <int NB, bool G256, int PF = 0, int PW = 0, int PS = 0, int ABL = 0>
 void moe_fp8g_t(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const sycl::half *X16, int ldx, bool w13, int maxper,
                 int maxslots, int rows, int K, float *Y, int ldy, size_t ystride) {
   const int KSV = fp8_ks();
@@ -2652,10 +2693,10 @@ void moe_fp8g_t(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const sycl::ha
         else if (n <= 4) moe_fp8_body_split<4>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
         else moe_fp8_body_split<8>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
       } else {
-        if (n <= 1) moe_fp8_body<1, NB, PF, PW, PS>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
-        else if (n <= 2) moe_fp8_body<2, NB, PF, PW, PS>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
-        else if (n <= 4) moe_fp8_body<4, NB, PF, PW, PS>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
-        else moe_fp8_body<8, NB, PF, PW, PS>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
+        if (n <= 1) moe_fp8_body<1, NB, PF, PW, PS, ABL>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
+        else if (n <= 2) moe_fp8_body<2, NB, PF, PW, PS, ABL>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
+        else if (n <= 4) moe_fp8_body<4, NB, PF, PW, PS, ABL>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
+        else moe_fp8_body<8, NB, PF, PW, PS, ABL>(wp, sp, xs, ldx, w13, ids, n, per, Yk, ldy, rb, wst, sst);
       }
     }
   };
@@ -2731,6 +2772,16 @@ void moe_fp8g(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const sycl::half
 #define FC(W, S) case (W) * 16 + (S): return moe_fp8g_t<1, false, 0, W, S>(c, Wp, Sp, X16, ldx, w13, maxper, maxslots, rows, K, Y, ldy, ystride);
       switch (fpol) { FC(1, 0) FC(2, 0) FC(3, 0) FC(5, 0) FC(6, 0) FC(0, 1) FC(0, 2) FC(1, 1) FC(5, 1) FC(2, 2) default: break; }
 #undef FC
+    }
+  }
+  static const int f8abl = getenv("XIK_F8ABL") ? atoi(getenv("XIK_F8ABL")) : 0;  // timing-only ablations (wrong numbers)
+  if (f8abl) {
+    switch (f8abl) {
+      case 1: return moe_fp8g_t<1, false, 0, 0, 0, 1>(c, Wp, Sp, X16, ldx, w13, maxper, maxslots, rows, K, Y, ldy, ystride);
+      case 2: return moe_fp8g_t<1, false, 0, 0, 0, 2>(c, Wp, Sp, X16, ldx, w13, maxper, maxslots, rows, K, Y, ldy, ystride);
+      case 3: return moe_fp8g_t<1, false, 0, 0, 0, 3>(c, Wp, Sp, X16, ldx, w13, maxper, maxslots, rows, K, Y, ldy, ystride);
+      case 4: return moe_fp8g_t<1, false, 0, 0, 0, 4>(c, Wp, Sp, X16, ldx, w13, maxper, maxslots, rows, K, Y, ldy, ystride);
+      default: return moe_fp8g_t<1, false, 0, 0, 0, 5>(c, Wp, Sp, X16, ldx, w13, maxper, maxslots, rows, K, Y, ldy, ystride);
     }
   }
   if (fp8_cfg() == 1 && fp8_pf() == 1) return moe_fp8g_t<1, false, 1>(c, Wp, Sp, X16, ldx, w13, maxper, maxslots, rows, K, Y, ldy, ystride);
@@ -7553,6 +7604,7 @@ extern "C" int xik_bench_fp4var(xik_ctx *c, int var, int na, int rot, int iters,
 
 extern "C" int xik_bench_moe(xik_ctx *c, int layer, int kind, int cfg, int T, int iters, double *out_us, double *out_bytes) {
   try {
+    if (getenv("XIK_BENCH_LAYER")) layer = atoi(getenv("XIK_BENCH_LAYER"));
     const bool fp8l = is_mxfp8(layer);
     const LayerW &lw = c->L[layer];
     int np = T * TOPK;
