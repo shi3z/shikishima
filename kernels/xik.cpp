@@ -2186,8 +2186,87 @@ static void moe_p3_isa(xik_ctx *c, const P3IArgs a, int maxslots) {
     acc.copy_to(a.Y + (size_t)id0 * a.ldy + rb * 16);
   });
 }
+// T > 1 planar experts with up to RC tokens per expert slot in one DPAS row block (XIK_P3T, single struct argument like moe_p3_isa): per 32-K chunk the
+// tokens' activation records are gathered into the A operand (rows >= cnt repeat token 0 and are not stored), same per-token arithmetic as moe_p3_t.
+template <int RC, int NP = 1>
+static void moe_p3_isaT(xik_ctx *c, const P3IArgs a, int maxslots, const int32_t *elist = nullptr, int maxper = 0) {
+  c->q.parallel_for(nd_range<1>((size_t)maxslots * a.nrb, expert_lws()), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+    using namespace es;
+    const int gid = (int)it.get_global_id(0), rb = gid % a.nrb, j = a.jbase + gid / a.nrb;
+    simd<int32_t, 16> d = block_load<int32_t, 16>(a.desc + j * 16);
+    const int cnt = d[1];
+    if (cnt <= 0) return;
+    const int e = d[0], ntile = a.ntile, ngk = 2 * ntile;
+    constexpr int TPC = RC * NP;
+    int ids[TPC], trow[TPC];
+#pragma unroll
+    for (int r = 0; r < TPC; r++) { const int rr = r < cnt ? r : 0; ids[r] = rr < 8 ? d[2 + rr] : elist[(size_t)e * maxper + rr]; trow[r] = a.w13 ? ids[r] / TOPK : ids[r]; }
+    const size_t wst = (size_t)a.nrb * 192, sst = (size_t)a.nrb * 16;
+    const uint32_t *wp = a.W + (((size_t)e * ntile) * a.nrb + rb) * 192;
+    const uint32_t *sp = a.S + (((size_t)e * ntile) * a.nrb + rb) * 16;
+    simd<float, 16 * RC> acc[NP];
+#pragma unroll
+    for (int p = 0; p < NP; p++) acc[p] = 0.f;
+    simd<uint32_t, 192> wb[2]; simd<uint32_t, 16> sb[2];
+    w3_ld_tile(wp, sp, wst, sst, 0, wb[0], sb[0]);
+    for (int t0 = 0; t0 < ntile; t0 += 2) {
+#pragma unroll
+      for (int u = 0; u < 2; u++) {
+        const int t = t0 + u;
+        if (t + 1 < ntile) w3_ld_tile(wp, sp, wst, sst, t + 1, wb[(u + 1) % 2], sb[(u + 1) % 2]);
+        if (t < ntile) {
+#pragma unroll
+          for (int gi = 0; gi < 2; gi++) {
+            const int gg = 2 * t + gi;
+            simd<int32_t, 32> p0 = wb[u].template select<32, 1>(96 * gi).template bit_cast_view<int32_t>().read();
+            simd<int32_t, 16> z0 = wb[u].template select<16, 1>(96 * gi + 32).template bit_cast_view<int32_t>().read();
+            simd<int32_t, 32> p1 = wb[u].template select<32, 1>(96 * gi + 48).template bit_cast_view<int32_t>().read();
+            simd<int32_t, 16> z1 = wb[u].template select<16, 1>(96 * gi + 80).template bit_cast_view<int32_t>().read();
+            simd<int32_t, 32> q0, q1;
+            q0.template select<16, 1>(0) = z0 & 0x55555555; q0.template select<16, 1>(16) = (z0 >> 1) & 0x55555555;
+            q1.template select<16, 1>(0) = z1 & 0x55555555; q1.template select<16, 1>(16) = (z1 >> 1) & 0x55555555;
+            simd<sycl::half, 16> sh = sb[u].template select<8, 1>(8 * gi).template bit_cast_view<sycl::half>();
+            simd<float, 16> ws = sh;
+#pragma unroll
+            for (int p = 0; p < NP; p++) {
+            if (p * RC >= cnt) break;
+            simd<int32_t, 8 * RC> a0, a1; float as0[RC], as1[RC], sm0[RC], sm1[RC];
+#pragma unroll
+            for (int r = 0; r < RC; r++) {
+              simd<int32_t, 32> a32 = block_load<int32_t, 32>(a.AQ + ((size_t)trow[p * RC + r] * ngk * 2 + (size_t)gg * 2) * 16);
+              a0.template select<8, 1>(8 * r) = a32.template select<8, 1>(0); a1.template select<8, 1>(8 * r) = a32.template select<8, 1>(16);
+              as0[r] = sycl::bit_cast<float>((int32_t)a32[8]); sm0[r] = (float)(int32_t)a32[9]; as1[r] = sycl::bit_cast<float>((int32_t)a32[24]); sm1[r] = (float)(int32_t)a32[25];
+            }
+            simd<int32_t, 16 * RC> i12a = 0, i3a = 0, i12b = 0, i3b = 0;
+            i12a = xmx::dpas<8, RC, int32_t, int32_t, int32_t, int32_t, xmx::dpas_argument_type::u2, xmx::dpas_argument_type::s8>(i12a, p0, a0);
+            i3a = xmx::dpas<8, RC, int32_t, int32_t, int32_t, int32_t, xmx::dpas_argument_type::u2, xmx::dpas_argument_type::s8>(i3a, q0, a0);
+            i12b = xmx::dpas<8, RC, int32_t, int32_t, int32_t, int32_t, xmx::dpas_argument_type::u2, xmx::dpas_argument_type::s8>(i12b, p1, a1);
+            i3b = xmx::dpas<8, RC, int32_t, int32_t, int32_t, int32_t, xmx::dpas_argument_type::u2, xmx::dpas_argument_type::s8>(i3b, q1, a1);
+            simd<float, 16 * RC> fa = convert<float>(i12a + (i3a << 2)), fb = convert<float>(i12b + (i3b << 2));
+#pragma unroll
+            for (int r = 0; r < RC; r++)
+              acc[p].template select<16, 1>(16 * r) += ((fa.template select<16, 1>(16 * r) - 4.f * sm0[r]) * as0[r] + (fb.template select<16, 1>(16 * r) - 4.f * sm1[r]) * as1[r]) * ws;
+            }
+          }
+        }
+      }
+    }
+#pragma unroll
+    for (int p = 0; p < NP; p++)
+#pragma unroll
+      for (int r = 0; r < RC; r++)
+        if (p * RC + r < cnt) { simd<float, 16> o = acc[p].template select<16, 1>(16 * r); o.copy_to(a.Y + (size_t)ids[p * RC + r] * a.ldy + rb * 16); }
+  });
+}
 void moe_p3g(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const int32_t *AQ, const float *AS, const int32_t *SM, bool w13, int maxper, int maxslots, int rows, int K, float *Y, size_t ystride, int ldy, int jbase = 0) {
   const uint32_t *W = (const uint32_t *)Wp, *S = (const uint32_t *)Sp;
+  static const int p3t = getenv("XIK_P3T") ? atoi(getenv("XIK_P3T")) : 2;  // default 2 (up to 16 tokens per slot): identical output, T=8 pass -6 %, T=16 -13 %  // T > 1: single-struct kernel with up to 8 tokens of a slot per DPAS (expert slots with <= 8 tokens)
+  if (p3t && maxper > 1 && maxper <= (p3t >= 2 ? 16 : 8)) {
+    P3IArgs pa{W, S, AQ, c->desc, Y, rows / 16, K / 128, ldy, w13 ? 1 : 0, jbase};
+    if (maxper <= 2) moe_p3_isaT<2>(c, pa, maxslots); else if (maxper <= 4) moe_p3_isaT<4>(c, pa, maxslots); else if (maxper <= 8) moe_p3_isaT<8>(c, pa, maxslots);
+    else moe_p3_isaT<8, 2>(c, pa, maxslots, c->elist, maxper);
+    return;
+  }
   static const int p3isa = getenv("XIK_P3ISA") ? atoi(getenv("XIK_P3ISA")) : 1;  // default 1: the single-struct T = 1 kernel is ~4 us faster per call than moe_p3_t<1, 1> (identical results)  // 1 = carrier ESIMD kernel (same arithmetic), 2 = its hand-written ISA (XIK_ISA_P3)
   if (maxper <= 1 && p3isa > 0) {
     P3IArgs pa{W, S, AQ, c->desc, Y, rows / 16, K / 128, ldy, w13 ? 1 : 0, jbase};
