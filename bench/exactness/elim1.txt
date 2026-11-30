@@ -1,0 +1,9 @@
+== w4z1p0 (XIK_W4Z1P=0)
+    T= 2: |d top1| row 0 (same input state): n 8 mean 0.02620 p50 0.01154 p99 0.11409 max 0.11409 (bit-identical rows 0) | rows 1.. : n 8 mean 0.04255 p50 0.03558 p99 0.11037 max 0.11037 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 8: |d top1| row 0 (same input state): n 7 mean 0.02393 p50 0.01145 p99 0.11409 max 0.11409 (bit-identical rows 0) | rows 1.. : n 49 mean 0.06256 p50 0.02252 p99 0.63101 max 0.63101 | argmax flips 1 | T=k pass bit-reproducible true
+== p3isa0 (XIK_P3ISA=0)
+    T= 2: |d top1| row 0 (same input state): n 8 mean 0.02620 p50 0.01154 p99 0.11409 max 0.11409 (bit-identical rows 0) | rows 1.. : n 8 mean 0.04255 p50 0.03558 p99 0.11037 max 0.11037 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 8: |d top1| row 0 (same input state): n 7 mean 0.02393 p50 0.01145 p99 0.11409 max 0.11409 (bit-identical rows 0) | rows 1.. : n 49 mean 0.06256 p50 0.02252 p99 0.63101 max 0.63101 | argmax flips 1 | T=k pass bit-reproducible true
+== ctl0+rfuse0+w4z1p0+p3isa0 (XIK_CTL_FUSED=0 XIK_RFUSE=0 XIK_W4Z1P=0 XIK_P3ISA=0)
+    T= 2: |d top1| row 0 (same input state): n 8 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 8) | rows 1.. : n 8 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 8: |d top1| row 0 (same input state): n 7 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 7) | rows 1.. : n 49 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true

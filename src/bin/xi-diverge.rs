@@ -75,7 +75,9 @@ fn main() {
 
     if !sec.contains('3') && !sec.contains('4') { return; }
     // 3. state drift: M plain tokens fed as T = 8 blocks
-    let mm = (n - 1).min(128) / 8 * 8;
+    let blk: usize = std::env::var("XI_DIV_BLK").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let partial = std::env::var("XI_DIV_PARTIAL").is_ok();  // commit a pseudo-random 1..k of every verify (rejection + rollback of the rest)
+    let mm = (n - 1).min(128);
     let snap = |e: &mut Engine| -> (Vec<Vec<f32>>, Vec<Vec<f32>>, Vec<Vec<f32>>) {
         let (mut kk, mut vv, mut cc) = (vec![], vec![], vec![]);
         for s in 0..NSLOT {
@@ -97,7 +99,21 @@ fn main() {
     let next_a = e.top2(1).unwrap()[0];
     e.reset(); e.diag_route_clear();
     let _ = e.prefill(&ids).unwrap();
-    for b in (0..mm).step_by(8) { let _ = e.verify(&p[b..b + 8]).unwrap(); e.commit(8).unwrap(); if e.pending() > 128 { e.discard_pending(); } }
+    let (mut bi, mut seed, mut rows_cmp, mut rows_exact, mut passes, mut rollbacks) = (0usize, 12345u64, 0usize, 0usize, 0usize, 0usize);
+    while bi < mm {
+        let k = blk.min(mm - bi);
+        let pos = e.pos();
+        let am = e.verify(&p[bi..bi + k]).unwrap();
+        let t = e.top2(k).unwrap();
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let j = if partial { 1 + ((seed >> 33) as usize) % k } else { k };
+        for r in 0..j { if let Some(pr) = prow(pos + r) { rows_cmp += 1; if pr.tok == am[r] && pr.v1.to_bits() == t[r][0].to_bits() && pr.v2.to_bits() == t[r][1].to_bits() { rows_exact += 1; } } }
+        e.commit(j).unwrap();
+        passes += 1; if j < k { rollbacks += 1; }
+        bi += j;
+        if e.pending() > 128 { e.discard_pending(); }
+    }
+    println!("    verify blocks of {blk}{}: {passes} passes, {rollbacks} with rollback; committed rows bit-identical to T=1 (token, top-1, top-2): {rows_exact} of {rows_cmp}", if partial { " with random partial commits" } else { "" });
     let (kb, vb, cb) = snap(&mut e);
     let route_b: Vec<_> = ra.iter().map(|&(l, ps, q)| e.diag_route(l, ps, q as i32)).collect();
     let _ = e.forward(&[p[mm]], false, true).unwrap();
@@ -107,7 +123,7 @@ fn main() {
         for (a, b) in x.iter().zip(y) { let d = (*a - *b) as f64; num += d * d; den += (*a as f64).powi(2); mx = mx.max(d.abs()); if a.to_bits() != b.to_bits() { neq += 1; } }
         ((num / den.max(1e-30)).sqrt(), mx, neq)
     };
-    println!("[3] first {mm} generated tokens fed as T=8 verify blocks vs T=1 steps (same tokens), state compared:");
+    println!("[3] first {mm} generated tokens fed as T={blk} verify blocks vs T=1 steps (same tokens), state compared:");
     let mut worst = (0f64, 0f64, 0f64);
     for s in 0..NSLOT as usize {
         let (rk, _, nk) = rel(&ka[s], &kb[s]); let (rv, _, nv) = rel(&va[s], &vb[s]); let (rc, _, nc) = rel(&ca[s], &cb[s]);

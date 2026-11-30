@@ -1,0 +1,37 @@
+[1] plain T=1 run twice: tokens identical true | all top-1/top-2 logits bit-identical true
+    plain margins (top1 - top2, softcapped logits): n 255 mean 10.72109 p50 12.78370 p99 18.93720 max 19.41369
+    rows with margin <= 0.01: 0
+    rows with margin <= 0.03: 3
+    rows with margin <= 0.1: 7
+    rows with margin <= 0.3: 13
+[2] one T=k verify pass from the identical state reached by T=1 steps (rows vs the T=1 rows at the same positions)
+    T= 2: |d top1| row 0 (same input state): n 11 mean 0.02431 p50 0.00624 p99 0.16393 max 0.16393 | rows 1.. : n 11 mean 0.03639 p50 0.01160 p99 0.18669 max 0.18669 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 4: |d top1| row 0 (same input state): n 11 mean 0.02431 p50 0.00624 p99 0.16393 max 0.16393 | rows 1.. : n 33 mean 0.06501 p50 0.04234 p99 0.32521 max 0.32521 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 8: |d top1| row 0 (same input state): n 10 mean 0.02596 p50 0.00624 p99 0.16393 max 0.16393 | rows 1.. : n 70 mean 0.13268 p50 0.04470 p99 2.28196 max 2.28196 | argmax flips 0 | T=k pass bit-reproducible true
+    T=16: |d top1| row 0 (same input state): n 10 mean 0.02596 p50 0.00624 p99 0.16393 max 0.16393 | rows 1.. : n 150 mean 0.13448 p50 0.05055 p99 2.28196 max 3.39261 | argmax flips 0 | T=k pass bit-reproducible true
+    T=32: |d top1| row 0 (same input state): n 9 mean 0.04293 p50 0.01047 p99 0.24190 max 0.24190 | rows 1.. : n 279 mean 0.21266 p50 0.07395 p99 3.15783 max 4.10434 | argmax flips 1 | T=k pass bit-reproducible true
+[3] first 128 generated tokens fed as T=8 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot  1: K rel.err 8.67e-5 (175 of 131072 values differ) | V 1.26e-4 (6467) | conv state 2.72e-3 (3698 of 19968)
+    slot  5: K rel.err 6.42e-3 (84989 of 131072 values differ) | V 8.71e-3 (123904) | conv state 1.05e-2 (14344 of 19968)
+    slot 11: K rel.err 3.79e-2 (107609 of 131072 values differ) | V 6.71e-2 (126976) | conv state 1.25e-2 (16580 of 19968)
+    slot 17: K rel.err 5.92e-2 (116804 of 131072 values differ) | V 1.03e-1 (128000) | conv state 5.28e-2 (18830 of 19968)
+    slot 23: K rel.err 1.94e-1 (126214 of 131072 values differ) | V 1.62e-1 (131072) | conv state 1.22e-1 (18454 of 19968)
+    slot 29: K rel.err 1.75e-1 (123217 of 131072 values differ) | V 2.76e-1 (130048) | conv state 7.29e-2 (19493 of 19968)
+    slot 35: K rel.err 1.79e-1 (123504 of 131072 values differ) | V 2.80e-1 (130048) | conv state 9.49e-2 (19232 of 19968)
+    slot 41: K rel.err 2.60e-1 (124841 of 131072 values differ) | V 3.74e-1 (130419) | conv state 1.55e-1 (19579 of 19968)
+    slot 47: K rel.err 2.39e-1 (125474 of 131072 values differ) | V 3.63e-1 (131072) | conv state 1.41e-1 (19397 of 19968)
+    worst slot: K 3.15e-1 V 3.74e-1 conv 2.63e-1
+    routing (layer, pass, position) visits: identical 2726 | same expert set, other order 1611 | different expert set 1807 | not recorded 0
+    next T=1 row after both: top1 28.18554 / 27.49064 (|d| 0.69490), margin 15.47310 / 16.70686
+[4] hybrid: 256 tokens, copy acc 169 / dspark acc 15, plain rounds 52, fallbacks 0 (changed 0)
+    shared prefix, hybrid rows of pass width  1: |d top1| vs plain n 3 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000
+    shared prefix, hybrid rows of pass width  8: |d top1| vs plain n 30 mean 0.20634 p50 0.10317 p99 1.91606 max 1.91606
+    shared prefix, hybrid rows of pass width 13: |d top1| vs plain n 13 mean 0.10759 p50 0.05642 p99 0.54204 max 0.54204
+    shared prefix, hybrid rows of pass width 16: |d top1| vs plain n 16 mean 0.10202 p50 0.04734 p99 0.66990 max 0.66990
+    shared prefix, hybrid rows of pass width 32: |d top1| vs plain n 140 mean 0.26822 p50 0.12461 p99 3.03080 max 4.03521
+    first different token: index 199 (position 822): plain " " vs hybrid " clock"
+    context: ...", a little late and entirely worth the wait.\n\nThe"
+    plain T=1 row: top1 28.39561 top2 28.35676 margin 0.03885
+    hybrid row (pass width 32, row 13): token "harbour" top1 28.28711 top2 22.66970 margin 5.61742
+    hybrid row (pass width 8, row 1): token " clock" top1 28.55508 top2 28.34275 margin 0.21233

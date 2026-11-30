@@ -1,0 +1,50 @@
+== XI_DIV_BLK=2
+    verify blocks of 2: 64 passes, 0 with rollback; committed rows bit-identical to T=1 (token, top-1, top-2): 128 of 128
+[3] first 128 generated tokens fed as T=2 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 47: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    worst slot: K 0.00e0 V 0.00e0 conv 0.00e0
+    routing (layer, pass, position) visits: identical 6144 | same expert set, other order 0 | different expert set 0 | not recorded 0
+    next T=1 row after both: top1 23.73458 / 23.73458 (|d| 0.00000), margin 5.39428 / 5.39428
+[4] hybrid: 160 tokens, copy acc 28 / dspark acc 2, plain rounds 113, fallbacks 0 (changed 0)
+    hybrid output identical to plain (160 tokens)
+== XI_DIV_BLK=16
+    verify blocks of 16: 8 passes, 0 with rollback; committed rows bit-identical to T=1 (token, top-1, top-2): 128 of 128
+[3] first 128 generated tokens fed as T=16 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 47: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    worst slot: K 0.00e0 V 0.00e0 conv 0.00e0
+    routing (layer, pass, position) visits: identical 6144 | same expert set, other order 0 | different expert set 0 | not recorded 0
+    next T=1 row after both: top1 23.73458 / 23.73458 (|d| 0.00000), margin 5.39428 / 5.39428
+[4] hybrid: 160 tokens, copy acc 28 / dspark acc 2, plain rounds 113, fallbacks 0 (changed 0)
+    hybrid output identical to plain (160 tokens)
+== XI_DIV_BLK=32
+    verify blocks of 32: 4 passes, 0 with rollback; committed rows bit-identical to T=1 (token, top-1, top-2): 128 of 128
+[3] first 128 generated tokens fed as T=32 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 47: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    worst slot: K 0.00e0 V 0.00e0 conv 0.00e0
+    routing (layer, pass, position) visits: identical 6144 | same expert set, other order 0 | different expert set 0 | not recorded 0
+    next T=1 row after both: top1 23.73458 / 23.73458 (|d| 0.00000), margin 5.39428 / 5.39428
+[4] hybrid: 160 tokens, copy acc 28 / dspark acc 2, plain rounds 113, fallbacks 0 (changed 0)
+    hybrid output identical to plain (160 tokens)
+== XI_DIV_BLK=64
+    verify blocks of 64: 2 passes, 0 with rollback; committed rows bit-identical to T=1 (token, top-1, top-2): 128 of 128
+[3] first 128 generated tokens fed as T=64 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 47: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    worst slot: K 0.00e0 V 0.00e0 conv 0.00e0
+    routing (layer, pass, position) visits: identical 6144 | same expert set, other order 0 | different expert set 0 | not recorded 0
+    next T=1 row after both: top1 23.73458 / 23.73458 (|d| 0.00000), margin 5.39428 / 5.39428
+[4] hybrid: 160 tokens, copy acc 28 / dspark acc 2, plain rounds 113, fallbacks 0 (changed 0)
+    hybrid output identical to plain (160 tokens)
+== XI_DIV_BLK=8 XI_DIV_PARTIAL=1
+    verify blocks of 8 with random partial commits: 27 passes, 22 with rollback; committed rows bit-identical to T=1 (token, top-1, top-2): 128 of 128
+[3] first 128 generated tokens fed as T=8 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 47: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    worst slot: K 0.00e0 V 0.00e0 conv 0.00e0
+    routing (layer, pass, position) visits: identical 6144 | same expert set, other order 0 | different expert set 0 | not recorded 0
+    next T=1 row after both: top1 23.73458 / 23.73458 (|d| 0.00000), margin 5.39428 / 5.39428
+[4] hybrid: 160 tokens, copy acc 28 / dspark acc 2, plain rounds 113, fallbacks 0 (changed 0)
+    hybrid output identical to plain (160 tokens)

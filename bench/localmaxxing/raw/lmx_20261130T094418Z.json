@@ -1,0 +1,240 @@
+{
+  "agentFeedback": {
+    "benchmarkStatus": "completed",
+    "canApiValidate": true,
+    "canSubmit": true,
+    "engine": "custom",
+    "message": "Speed-test payload is ready for API validation.",
+    "mode": "remote",
+    "nextCommand": "lmx speed-test dry-run runs/thinkingmachines-Inkling-2-Mini/20261130T094418Z.json",
+    "outputPath": "runs/thinkingmachines-Inkling-2-Mini/20261130T094418Z.json",
+    "requiresMetrics": false,
+    "status": "ready_for_api_validation",
+    "submissionId": "cmx3327uv0017ny011xqedee2",
+    "submissionStatus": "approved",
+    "submitCommand": "lmx speed-test submit runs/thinkingmachines-Inkling-2-Mini/20261130T094418Z.json"
+  },
+  "backend": "xpu",
+  "batchSize": 1,
+  "benchmarkMode": "remote",
+  "contextLength": 4096,
+  "detectedEngines": [],
+  "engineFlags": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "canonicalPromptId": "reasoning-v1",
+    "concurrency": 1,
+    "iterations": 3,
+    "maxTokens": 256,
+    "mode": "remote",
+    "prefixCacheBust": "leading_nonce_per_request",
+    "promptFile": "",
+    "promptSource": "canonical:reasoning-v1",
+    "servedModel": "Inkling-2-Mini",
+    "servedModelSource": "explicit",
+    "specAcceptanceRate": 0.3574,
+    "specAcceptedTokens": 94,
+    "specDecoding": true,
+    "specDraftTokens": 263,
+    "stream": true,
+    "timeoutSeconds": 600,
+    "warmup": 1
+  },
+  "engineName": "custom",
+  "engineTimingsRaw": {
+    "timings": {
+      "draft_n": 238,
+      "draft_n_accepted": 77,
+      "predicted_ms": 2434.951134,
+      "predicted_n": 256,
+      "predicted_per_second": 104.72489424504403,
+      "prompt_ms": 309.714248,
+      "prompt_n": 285,
+      "prompt_per_second": 920.2030640837679
+    },
+    "usage": {
+      "completion_tokens": 256,
+      "prompt_tokens": 285,
+      "total_tokens": 541,
+      "xi_spec": {
+        "accepted_tokens": 77,
+        "copy": {
+          "accepted": 0,
+          "draft": 30,
+          "rounds": 3
+        },
+        "draft_tokens": 238,
+        "dspark": {
+          "accepted": 77,
+          "draft": 208,
+          "rounds": 32
+        },
+        "plain_rounds": 143
+      }
+    }
+  },
+  "engineVersion": "XeInkling hybrid exact-verify",
+  "hardware": {
+    "cpu": "Intel Core i7-8700",
+    "gpuCount": 1,
+    "gpuName": "Intel Arc Pro B60",
+    "hwClass": "DISCRETE_GPU",
+    "os": "Ubuntu 26.04",
+    "ramGb": 64,
+    "vramGb": 24
+  },
+  "hardwareCost": [
+    {
+      "component": "Intel Arc Pro B60",
+      "condition": "NEW",
+      "currency": "JPY",
+      "price": 160000
+    }
+  ],
+  "hardwareSource": "file",
+  "hfId": "thinkingmachines/Inkling-2-Mini",
+  "id": "cmx3327uv0017ny011xqedee2",
+  "metricSource": "remote_endpoint",
+  "modelResolution": {
+    "candidates": [
+      {
+        "benchmarkCount": 137,
+        "displayName": "Inkling-2-Mini",
+        "family": "Opt",
+        "hfId": "thinkingmachines/Inkling-2-Mini",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 45,
+        "displayName": "Inkling-2-Mini-GGUF",
+        "family": null,
+        "hfId": "unsloth/Inkling-2-Mini-GGUF",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 6,
+        "displayName": "Inkling-2-Mini-oQ4e-mtp",
+        "family": null,
+        "hfId": "mlx-community/Inkling-2-Mini-oQ4e-mtp",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 3,
+        "displayName": "Inkling-2-Mini-Basalt",
+        "family": null,
+        "hfId": "jesdga/Inkling-2-Mini-Basalt",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 2,
+        "displayName": "Inkling-2-Mini-Uncensored-GGUF",
+        "family": "Llama",
+        "hfId": "AtomicChat/Inkling-2-Mini-Uncensored-GGUF",
+        "params": 26
+      }
+    ],
+    "hfId": "thinkingmachines/Inkling-2-Mini",
+    "searchCommand": "lmx model search Inkling-2-Mini",
+    "searchQuery": "Inkling-2-Mini",
+    "searchQuerySource": "served_model",
+    "servedModel": "Inkling-2-Mini",
+    "servedModelSource": "explicit",
+    "status": "alias"
+  },
+  "modelRevision": "main",
+  "notes": "Single Intel Arc Pro B60 (bought new, JPY 160,000). Custom engine XeInkling, greedy decoding with speculative decoding (hybrid: prompt-lookup copy proposals + DSpark draft model, chosen per round; the target model verifies every token). Verify passes run in an exact mode: every verified token gets bit-for-bit the arithmetic of single-token decoding (checked for pass widths 2-64 incl. KV / state / routing, and end to end), so the output is identical to plain greedy decoding of the same engine. Weights: attention INT4, experts INT3 (layers 0-19) / MXFP8, dense FP8. lmx remote mode, canonical prompt reasoning-v1, timings = server wall clock.",
+  "outputSample": "**1. Budget calculation**\n\n- 7 members × (motor driver $18.50 + microcontroller $23.75) = 7 × $42.25 = $295.75\n- Shared 3D-printer spool: $27.90\n- Total spent before batteries: $295.75 + $27.90 = $323.65\n- Remainder: $412.00 − $323.65 = $88.35\n- Batteries at $6.35 each: $88.35 ÷ $6.35 = 13.92..., so 13 batteries ($82.55), leaving $5.80 left over.\n\n**2. Wheel size and gearing**\n\nAlice is right about torque, Ben is right about speed — they're describing two different effects, not a contradiction. A larger wheel means each revolution covers more distance, so for the same motor speed you get more ground speed (Ben's point). But the same motor torque applied to a larger wheel produces more force at the ground (Alice's point) — actually, let me be precise: torque at the wheel is fixed by the motor/gearing, and force at the ground = torque ÷ radius",
+  "outputSha256": "5755d76a08314fe6c5f4259eb00246f61e1f0df3c716d5a02d149f9eb7e2d40f",
+  "outputText": "**1. Budget calculation**\n\n- 7 members × (motor driver $18.50 + microcontroller $23.75) = 7 × $42.25 = $295.75\n- Shared 3D-printer spool: $27.90\n- Total spent before batteries: $295.75 + $27.90 = $323.65\n- Remainder: $412.00 − $323.65 = $88.35\n- Batteries at $6.35 each: $88.35 ÷ $6.35 = 13.92..., so 13 batteries ($82.55), leaving $5.80 left over.\n\n**2. Wheel size and gearing**\n\nAlice is right about torque, Ben is right about speed — they're describing two different effects, not a contradiction. A larger wheel means each revolution covers more distance, so for the same motor speed you get more ground speed (Ben's point). But the same motor torque applied to a larger wheel produces more force at the ground (Alice's point) — actually, let me be precise: torque at the wheel is fixed by the motor/gearing, and force at the ground = torque ÷ radius",
+  "outputTokens": 256,
+  "peakVramGb": 17.1,
+  "prefillTokens": 0,
+  "prompt": "You are helping a small robotics club plan a weekend build. Work through each part carefully and show your reasoning.\n\n1. The club has 7 members and a budget of 412 dollars. A motor driver costs 18.50, a microcontroller 23.75, and each member wants one of each plus a shared 3D-printer spool at 27.90. After buying everything, they split the remainder evenly on batteries priced at 6.35 each. How many batteries can they buy in total, and how much money is left over?\n\n2. Two members disagree about wheel size. Alice says a larger wheel gives more torque at the ground; Ben says it gives more speed. Explain who is right, what tradeoff is actually involved, and how gear ratio changes the answer.\n\n3. Write a short, plain-English procedure (six to nine steps) for safely testing a new motor circuit for the first time, including what to check before applying power.\n\n4. Finally, propose one creative feature for the robot that would be unusual for a club project, and give two concrete risks with how you would mitigate each.\n\nAnswer all four parts in order with clear headings.",
+  "promptSample": "[LocalMaxxing cache-bust nonce: 44a27f552fbd8feb49d6dc2d51ba5410]\nYou are helping a small robotics club plan a weekend build. Work through each part carefully and show your reasoning.\n\n1. The club has 7 members and a budget of 412 dollars. A motor driver costs 18.50, a microcontroller 23.75, and each member wants one of each plus a shared 3D-printer spool at 27.90. After buying everything, they split the remainder evenly on batteries priced at 6.35 each. How many batteries can they buy in total, and how much money is left over?\n\n2. Two members disagree about wheel size. Alice says a larger wheel gives more torque at the ground; Ben says it gives more speed. Explain who is right, what tradeoff is actually involved, and how gear ratio changes the answer.\n\n3. Write a short, plain-English procedure (six to nine steps) for safely testing a new motor circuit for the first time, including what to check before applying power.\n\n4. Finally, propose one creative feature for the robot that would be unusual for a club project, and give two concrete risks with how you would mitigate each.\n\nAnswer all four parts in order with clear headings.",
+  "promptSha256": "9000edaadb16fc77ab78b39917245a03d4d7585c3ba770cb045a47a0e0683445",
+  "promptTokens": 284,
+  "provenance": {
+    "benchmarkMode": "remote",
+    "cli": "localmaxxing-go",
+    "createdAt": "2026-11-30T09:44:18Z",
+    "metricSource": "remote_endpoint",
+    "timingSource": "client_observed_http",
+    "ttftSource": "stream_first_token"
+  },
+  "quantization": "INT3-INT4-MXFP8",
+  "quantizationResolution": {
+    "cli": "INT3-INT4-MXFP8",
+    "status": "matched",
+    "trusted": "INT3-INT4-MXFP8",
+    "trustedSource": "cli"
+  },
+  "sampleStats": {
+    "tokSOut": {
+      "count": 3,
+      "max": 113.3,
+      "mean": 108.3,
+      "min": 104.7,
+      "p50": 106.9,
+      "stddev": 4.47
+    },
+    "tokSTotal": {
+      "count": 3,
+      "max": 210.8,
+      "mean": 202.5,
+      "min": 197,
+      "p50": 199.7,
+      "stddev": 7.31
+    },
+    "ttftMs": {
+      "count": 3,
+      "max": 311.14,
+      "mean": 309.93,
+      "min": 308.43,
+      "p50": 310.22,
+      "stddev": 1.38
+    }
+  },
+  "samples": [
+    {
+      "iteration": 1,
+      "outputTokens": 256,
+      "promptTokens": 282,
+      "request": 1,
+      "tokSOut": 106.9,
+      "tokSPrefill": 914.3,
+      "ttftMs": 308.43
+    },
+    {
+      "iteration": 2,
+      "outputTokens": 256,
+      "promptTokens": 284,
+      "request": 1,
+      "tokSOut": 113.3,
+      "tokSPrefill": 915.5,
+      "ttftMs": 310.22
+    },
+    {
+      "iteration": 3,
+      "outputTokens": 256,
+      "promptTokens": 285,
+      "request": 1,
+      "tokSOut": 104.7,
+      "tokSPrefill": 916,
+      "ttftMs": 311.14
+    }
+  ],
+  "submissionId": "cmx3327uv0017ny011xqedee2",
+  "submissionStatus": "approved",
+  "submittedAt": "2026-11-30T09:46:08.072Z",
+  "timingSource": "client_observed_http",
+  "tokSOut": 106.9,
+  "tokSOutSource": "inter_token",
+  "tokSPrefill": 915.5,
+  "tokSPrefillSource": "estimated_from_ttft",
+  "tokSTotal": 199.7,
+  "tokenSources": {
+    "output": "endpoint_usage",
+    "prompt": "endpoint_usage"
+  },
+  "ttftMs": 310.22,
+  "ttftSource": "stream_first_token"
+}

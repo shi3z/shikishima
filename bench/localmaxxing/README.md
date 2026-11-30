@@ -5,7 +5,11 @@ Model page: https://www.localmaxxing.com/ja/models/thinkingmachines/Inkling-2-Mi
 | run id | mode | tok/s out | prefill tok/s | TTFT ms | status | verified |
 |---|---|---|---|---|---|---|
 | cmx2zrcdi00m3ny01sk1fhl7e | plain greedy | 97.57 | 885.8 | 710 | APPROVED | no |
-| cmx2zvdag00m6ny01kfis2lxn | hybrid speculative (copy + DSpark) | 182.66 | 881.1 | 713 | APPROVED | no |
+| cmx2zvdag00m6ny01kfis2lxn | hybrid speculative (copy + DSpark), re-measured with exact verify (was 182.66) | 187.71 | 880.9 | 712 | APPROVED | no |
+| cmx300yqo00many014rg9g4li | plain greedy, canonical reasoning-v1 (lmx) | 102.2 | 917.8 | 311 | APPROVED | **yes** |
+| cmx3328qh001eny011vtqiizt | plain greedy, canonical code-v1 (lmx) | 103.2 | | | APPROVED | **yes** |
+| cmx3327uv0017ny011xqedee2 | hybrid, exact verify (output == plain), reasoning-v1 (lmx) | 106.9 | 915.5 | 310 | APPROVED | **yes** |
+| cmx33285p001any0105eljb6s | hybrid, exact verify (output == plain), code-v1 (lmx) | 146.0 | | | APPROVED | **yes** |
 
 Both: llamaperf-bench 1.1.0, standard-1 workload (450-word prompt ~628 tokens, 256 new tokens, 1 warmup + 5 runs, median),
 K3x weights (attention INT4, experts INT3 layers 0-19 / MXFP8, dense FP8), engine commit 46e9a82 + `xi-serve`, hardwareCost
@@ -13,8 +17,15 @@ Intel Arc Pro B60 NEW JPY 160,000 (added to the plain run by PATCH). Not verifie
 sample or engine timings were sent. Hybrid acceptance per measured run (server log): drafted 258-336, accepted 186-191
 (copy 158-169, DSpark 17-29), plain rounds 42-50.
 
-Output identity: on the standard-1 prompt the hybrid text left the plain greedy text at char 837 (`req_fixed-a`) and 1018
-(`req_fixed-b`); see `raw/plain_*.txt`, `raw/spec_*.txt`.
+Output identity: with the first build the hybrid text left the plain greedy text at char 837 (`req_fixed-a`) and 1018
+(`req_fixed-b`); see `raw/plain_*.txt`, `raw/spec_*.txt`. Fixed by the exact verify mode (docs/xmx-backend-study.md section 27):
+`raw/canon_*_plain.txt` == `raw/canon_*_spec.txt`. All runs carry hardwareCost Intel Arc Pro B60 NEW JPY 160,000 (the API has no
+cost / price-performance field of its own; `totalCost` in an earlier note was a key name invented by our own check script).
+
+Verified runs: lmx (github.com/LottoLottoLotto/localmaxxing-cli, commit 069f848, built with Go 1.24.4)
+`lmx speed-test run custom --mode remote --base-url http://127.0.0.1:8080/v1 --hf-id thinkingmachines/Inkling-2-Mini --served-model Inkling-2-Mini --quantization INT3-INT4-MXFP8 --backend xpu --hardware hardware.json --canonical-prompt <reasoning-v1|code-v1> --max-tokens 256`,
+then `lmx speed-test runs edit` (hardwareCost, notes), `dry-run`, `submit` with `LMX_API_KEY` in the environment (never stored).
+xi-serve returns llama.cpp-style `timings` (prompt_n / prompt_ms / predicted_n / predicted_ms, draft_n / draft_n_accepted) used as engineTimingsRaw.
 
 ## Reproduce
 

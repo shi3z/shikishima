@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: run_modes.sh <dev> <libdir> <xi-run> <outdir> <tau> [reps]
+# usage: [EXTRA=1] run_modes.sh <dev> <libdir> <xi-run> <outdir> <tau> [reps]   (EXTRA=1 adds the near-tie fallback and the unfused exact mode)
 # 5 modes x 7 prompts (6-task suite + llamaperf standard-1 in the Inkling chat format), 256 new tokens, --bench reps (first run = warm-up),
 # decode-only median tok/s, acceptance / fallback counts, and the token ids of the last run (for the identity check against plain).
 DEV=$1; LIBD=$2; B=$3; OUT=$4; TAU=$5; REPS=${6:-5}
@@ -14,10 +14,10 @@ for i in "${!PS[@]}"; do
   env XIK_MKQ=1 XI_NO_DSPARK=1 XI_DUMP_HYB=$OUT/$t.copy.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS --hybrid > /dev/null 2> $OUT/$t.copy.log
   env XIK_MKQ=1 XI_MAX_COPY=0 XI_DUMP_HYB=$OUT/$t.dspark.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS --hybrid > /dev/null 2> $OUT/$t.dspark.log
   env XIK_MKQ=1 XI_DUMP_HYB=$OUT/$t.hybrid.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS --hybrid > /dev/null 2> $OUT/$t.hybrid.log
-  env XIK_MKQ=1 XIK_TOP2=1 XI_NEARTIE=$TAU XI_DUMP_HYB=$OUT/$t.fallback.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS --hybrid > /dev/null 2> $OUT/$t.fallback.log
+  [ -n "$EXTRA" ] && env XIK_MKQ=1 XIK_TOP2=1 XI_NEARTIE=$TAU XI_DUMP_HYB=$OUT/$t.fallback.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS --hybrid > /dev/null 2> $OUT/$t.fallback.log
   # exact mode: T = 1 uses the controller / router arithmetic of T > 1 (XIK_CTL_FUSED=0 XIK_RFUSE=0), verify passes <= 16 wide (copy <= 15)
-  env XIK_CTL_FUSED=0 XIK_RFUSE=0 XI_DUMP_PLAIN=$OUT/$t.xplain.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS > /dev/null 2> $OUT/$t.xplain.log
-  env XIK_CTL_FUSED=0 XIK_RFUSE=0 XIK_MKQ=1 XI_MAX_COPY=15 XI_DUMP_HYB=$OUT/$t.xhybrid.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS --hybrid > /dev/null 2> $OUT/$t.xhybrid.log
+  [ -n "$EXTRA" ] && env XIK_CTL_FUSED=0 XIK_RFUSE=0 XI_DUMP_PLAIN=$OUT/$t.xplain.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS > /dev/null 2> $OUT/$t.xplain.log
+  [ -n "$EXTRA" ] && env XIK_CTL_FUSED=0 XIK_RFUSE=0 XIK_MKQ=1 XI_MAX_COPY=15 XI_DUMP_HYB=$OUT/$t.xhybrid.ids ./rundev.sh $DEV $LIBD $B model "${PS[$i]}" 256 --bench $REPS --hybrid > /dev/null 2> $OUT/$t.xhybrid.log
   echo "$t done"
 done
 echo MODESDONE

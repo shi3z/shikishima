@@ -1,0 +1,240 @@
+{
+  "agentFeedback": {
+    "benchmarkStatus": "completed",
+    "canApiValidate": true,
+    "canSubmit": true,
+    "engine": "custom",
+    "message": "Speed-test payload is ready for API validation.",
+    "mode": "remote",
+    "nextCommand": "lmx speed-test dry-run runs/thinkingmachines-Inkling-2-Mini/20261130T094436Z.json",
+    "outputPath": "runs/thinkingmachines-Inkling-2-Mini/20261130T094436Z.json",
+    "requiresMetrics": false,
+    "status": "ready_for_api_validation",
+    "submissionId": "cmx33285p001any0105eljb6s",
+    "submissionStatus": "approved",
+    "submitCommand": "lmx speed-test submit runs/thinkingmachines-Inkling-2-Mini/20261130T094436Z.json"
+  },
+  "backend": "xpu",
+  "batchSize": 1,
+  "benchmarkMode": "remote",
+  "contextLength": 4096,
+  "detectedEngines": [],
+  "engineFlags": {
+    "baseUrl": "http://127.0.0.1:8080",
+    "canonicalPromptId": "code-v1",
+    "concurrency": 1,
+    "iterations": 3,
+    "maxTokens": 256,
+    "mode": "remote",
+    "prefixCacheBust": "leading_nonce_per_request",
+    "promptFile": "",
+    "promptSource": "canonical:code-v1",
+    "servedModel": "Inkling-2-Mini",
+    "servedModelSource": "explicit",
+    "specAcceptanceRate": 0.5825,
+    "specAcceptedTokens": 166,
+    "specDecoding": true,
+    "specDraftTokens": 285,
+    "stream": true,
+    "timeoutSeconds": 600,
+    "warmup": 1
+  },
+  "engineName": "custom",
+  "engineTimingsRaw": {
+    "timings": {
+      "draft_n": 258,
+      "draft_n_accepted": 156,
+      "predicted_ms": 1746.807706,
+      "predicted_n": 256,
+      "predicted_per_second": 145.98057881478113,
+      "prompt_ms": 231.808576,
+      "prompt_n": 234,
+      "prompt_per_second": 1009.4535932958754
+    },
+    "usage": {
+      "completion_tokens": 256,
+      "prompt_tokens": 234,
+      "total_tokens": 490,
+      "xi_spec": {
+        "accepted_tokens": 156,
+        "copy": {
+          "accepted": 2,
+          "draft": 3,
+          "rounds": 1
+        },
+        "draft_tokens": 258,
+        "dspark": {
+          "accepted": 154,
+          "draft": 255,
+          "rounds": 37
+        },
+        "plain_rounds": 65
+      }
+    }
+  },
+  "engineVersion": "XeInkling hybrid exact-verify",
+  "hardware": {
+    "cpu": "Intel Core i7-8700",
+    "gpuCount": 1,
+    "gpuName": "Intel Arc Pro B60",
+    "hwClass": "DISCRETE_GPU",
+    "os": "Ubuntu 26.04",
+    "ramGb": 64,
+    "vramGb": 24
+  },
+  "hardwareCost": [
+    {
+      "component": "Intel Arc Pro B60",
+      "condition": "NEW",
+      "currency": "JPY",
+      "price": 160000
+    }
+  ],
+  "hardwareSource": "file",
+  "hfId": "thinkingmachines/Inkling-2-Mini",
+  "id": "cmx33285p001any0105eljb6s",
+  "metricSource": "remote_endpoint",
+  "modelResolution": {
+    "candidates": [
+      {
+        "benchmarkCount": 137,
+        "displayName": "Inkling-2-Mini",
+        "family": "Opt",
+        "hfId": "thinkingmachines/Inkling-2-Mini",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 45,
+        "displayName": "Inkling-2-Mini-GGUF",
+        "family": null,
+        "hfId": "unsloth/Inkling-2-Mini-GGUF",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 6,
+        "displayName": "Inkling-2-Mini-oQ4e-mtp",
+        "family": null,
+        "hfId": "mlx-community/Inkling-2-Mini-oQ4e-mtp",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 3,
+        "displayName": "Inkling-2-Mini-Basalt",
+        "family": null,
+        "hfId": "jesdga/Inkling-2-Mini-Basalt",
+        "params": 26
+      },
+      {
+        "benchmarkCount": 2,
+        "displayName": "Inkling-2-Mini-Uncensored-GGUF",
+        "family": "Llama",
+        "hfId": "AtomicChat/Inkling-2-Mini-Uncensored-GGUF",
+        "params": 26
+      }
+    ],
+    "hfId": "thinkingmachines/Inkling-2-Mini",
+    "searchCommand": "lmx model search Inkling-2-Mini",
+    "searchQuery": "Inkling-2-Mini",
+    "searchQuerySource": "served_model",
+    "servedModel": "Inkling-2-Mini",
+    "servedModelSource": "explicit",
+    "status": "alias"
+  },
+  "modelRevision": "main",
+  "notes": "Single Intel Arc Pro B60 (bought new, JPY 160,000). Custom engine XeInkling, greedy decoding with speculative decoding (hybrid: prompt-lookup copy proposals + DSpark draft model, chosen per round; the target model verifies every token). Verify passes run in an exact mode: every verified token gets bit-for-bit the arithmetic of single-token decoding (checked for pass widths 2-64 incl. KV / state / routing, and end to end), so the output is identical to plain greedy decoding of the same engine. Weights: attention INT4, experts INT3 (layers 0-19) / MXFP8, dense FP8. lmx remote mode, canonical prompt code-v1, timings = server wall clock.",
+  "outputSample": "```python\n#!/usr/bin/env python3\n\"\"\"logtally - per-service log record tallies and latency percentiles.\"\"\"\nimport argparse\nimport json\nimport sys\nfrom datetime import datetime, timezone\n\nLEVELS = (\"DEBUG\", \"INFO\", \"WARN\", \"ERROR\")\n\ndef parse_ts(s):\n    # Accepts 'Z' suffix and offsets; returns aware datetime or None.\n    if not isinstance(s, str):\n        return None\n    t = s.strip()\n    if t.endswith(\"Z\"):\n        t = t[:-1] + \"+00:00\"\n    try:\n        dt = datetime.fromisoformat(t)\n    except ValueError:\n        return None\n    if dt.tzinfo is None:\n        # Naive timestamps are treated as UTC.\n        dt = dt.replace(tzinfo=timezone.utc)\n    return dt\n\ndef percentile(values, p):\n    # Nearest-rank / linear interpolation on sorted values.\n    if not values:\n        return",
+  "outputSha256": "4941144f774a7e97085f91c57b99a055708fbd9961844ab0a5919090f0b19ccc",
+  "outputText": "```python\n#!/usr/bin/env python3\n\"\"\"logtally - per-service log record tallies and latency percentiles.\"\"\"\nimport argparse\nimport json\nimport sys\nfrom datetime import datetime, timezone\n\nLEVELS = (\"DEBUG\", \"INFO\", \"WARN\", \"ERROR\")\n\ndef parse_ts(s):\n    # Accepts 'Z' suffix and offsets; returns aware datetime or None.\n    if not isinstance(s, str):\n        return None\n    t = s.strip()\n    if t.endswith(\"Z\"):\n        t = t[:-1] + \"+00:00\"\n    try:\n        dt = datetime.fromisoformat(t)\n    except ValueError:\n        return None\n    if dt.tzinfo is None:\n        # Naive timestamps are treated as UTC.\n        dt = dt.replace(tzinfo=timezone.utc)\n    return dt\n\ndef percentile(values, p):\n    # Nearest-rank / linear interpolation on sorted values.\n    if not values:\n        return",
+  "outputTokens": 256,
+  "peakVramGb": 17.1,
+  "prefillTokens": 0,
+  "prompt": "Implement a small command-line tool in Python called `logtally`.\n\nRequirements:\n- It reads newline-delimited JSON log records from stdin. Each record has `ts` (ISO-8601 string), `level` (one of DEBUG, INFO, WARN, ERROR), `service` (string), and optional `latency_ms` (number).\n- It prints, per service, the count of records by level and the p50 and p95 of `latency_ms` (ignore records without latency).\n- Malformed lines must be counted and reported at the end, never crash the program.\n- Support a `--since \u003cISO timestamp\u003e` flag that drops earlier records.\n- Use only the standard library.\n\nAfter the code, explain in two or three sentences how you computed percentiles and why you chose that method, then list three edge cases a unit test suite should cover.",
+  "promptSample": "[LocalMaxxing cache-bust nonce: 698d220041b484ecbe86d9b7f7df7f7d]\nImplement a small command-line tool in Python called `logtally`.\n\nRequirements:\n- It reads newline-delimited JSON log records from stdin. Each record has `ts` (ISO-8601 string), `level` (one of DEBUG, INFO, WARN, ERROR), `service` (string), and optional `latency_ms` (number).\n- It prints, per service, the count of records by level and the p50 and p95 of `latency_ms` (ignore records without latency).\n- Malformed lines must be counted and reported at the end, never crash the program.\n- Support a `--since \u003cISO timestamp\u003e` flag that drops earlier records.\n- Use only the standard library.\n\nAfter the code, explain in two or three sentences how you computed percentiles and why you chose that method, then list three edge cases a unit test suite should cover.",
+  "promptSha256": "a737db738bd4e37881d1737f8dc51cae0295eff9ece6551d39826ce8ed43a690",
+  "promptTokens": 233,
+  "provenance": {
+    "benchmarkMode": "remote",
+    "cli": "localmaxxing-go",
+    "createdAt": "2026-11-30T09:44:36Z",
+    "metricSource": "remote_endpoint",
+    "timingSource": "client_observed_http",
+    "ttftSource": "stream_first_token"
+  },
+  "quantization": "INT3-INT4-MXFP8",
+  "quantizationResolution": {
+    "cli": "INT3-INT4-MXFP8",
+    "status": "matched",
+    "trusted": "INT3-INT4-MXFP8",
+    "trustedSource": "cli"
+  },
+  "sampleStats": {
+    "tokSOut": {
+      "count": 3,
+      "max": 165.3,
+      "mean": 150.57,
+      "min": 140.4,
+      "p50": 146,
+      "stddev": 13.06
+    },
+    "tokSTotal": {
+      "count": 3,
+      "max": 275.4,
+      "mean": 253.77,
+      "min": 238.4,
+      "p50": 247.5,
+      "stddev": 19.28
+    },
+    "ttftMs": {
+      "count": 3,
+      "max": 233.05,
+      "mean": 232.03,
+      "min": 230.23,
+      "p50": 232.82,
+      "stddev": 1.57
+    }
+  },
+  "samples": [
+    {
+      "iteration": 1,
+      "outputTokens": 256,
+      "promptTokens": 233,
+      "request": 1,
+      "tokSOut": 165.3,
+      "tokSPrefill": 1000.8,
+      "ttftMs": 232.82
+    },
+    {
+      "iteration": 2,
+      "outputTokens": 256,
+      "promptTokens": 232,
+      "request": 1,
+      "tokSOut": 140.4,
+      "tokSPrefill": 1007.7,
+      "ttftMs": 230.23
+    },
+    {
+      "iteration": 3,
+      "outputTokens": 256,
+      "promptTokens": 234,
+      "request": 1,
+      "tokSOut": 146,
+      "tokSPrefill": 1004.1,
+      "ttftMs": 233.05
+    }
+  ],
+  "submissionId": "cmx33285p001any0105eljb6s",
+  "submissionStatus": "approved",
+  "submittedAt": "2026-11-30T09:46:08.462Z",
+  "timingSource": "client_observed_http",
+  "tokSOut": 146,
+  "tokSOutSource": "inter_token",
+  "tokSPrefill": 1004.1,
+  "tokSPrefillSource": "estimated_from_ttft",
+  "tokSTotal": 247.5,
+  "tokenSources": {
+    "output": "endpoint_usage",
+    "prompt": "endpoint_usage"
+  },
+  "ttftMs": 232.82,
+  "ttftSource": "stream_first_token"
+}

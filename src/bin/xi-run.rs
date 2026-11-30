@@ -250,7 +250,17 @@ fn main() {
             e.reset();
             e.forward(&toks, false, true).unwrap(); // warm-up
             let mut v = vec![];
+            // XIK_BENCH_VERIFY=1: time speculative verify passes (exact mode) after a 16-token context, dropped with commit(0)
+            let ver = std::env::var("XIK_BENCH_VERIFY").is_ok();
+            if ver { e.reset(); e.forward(&toks[..1], false, true).unwrap(); let _ = e.verify(&toks).unwrap(); e.commit(0).unwrap(); }
             for _ in 0..nrep {
+                if ver {
+                    let t0 = Instant::now();
+                    let _ = e.verify(&toks).unwrap();
+                    v.push(t0.elapsed().as_secs_f64() * 1e3);
+                    e.commit(0).unwrap();
+                    continue;
+                }
                 e.reset();
                 let t0 = Instant::now();
                 e.forward(&toks, false, true).unwrap();

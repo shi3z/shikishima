@@ -1,0 +1,6 @@
+load 10.0s
+copy  : rounds 21 | candidate len 17.3 | K 10.7 | accepted 6.52 (of K: 61%) | full-accept 29% | verify 29.1 ms | commit 0.31 ms | K hist [K3:3 K5:1 K7:2 K8:2 K12:5 K15:8]
+dspark: no rounds
+plain: rounds 107 | copy rounds 21 | dspark rounds 0
+accepted: copy 137 dspark 0 | near-tie fallbacks 0 (T=1 changed the token 0, accepted tokens given up 0, 0.0 ms)
+hybrid 256 tok x5: median 151.51 min 150.91 max 153.08 tok/s (wall, prefill included) | decode-only median 159.08 | prefill 64 tok 80 ms

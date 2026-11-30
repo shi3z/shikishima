@@ -1,0 +1,13 @@
+1. Budget and batteries
+- Cost per member: motor driver 18.50 + microcontroller 23.75 = 42.25
+- Shared spool: 27.90
+- Total before batteries: 7 × 42.25 + 27.90 = 295.75 + 27.90 = 323.65
+- Remainder: 412 − 323.65 = 88.35
+- Batteries at 6.35 each: 88.35 ÷ 6.35 = 13.92..., so 13 batteries (13 × 6.35 = 82.45)
+- Leftover: 88.35 − 82.45 = 5.90
+
+They can buy 13 batteries, with $5.90 left over.
+
+2. Wheel size and gearing
+- Alice is right about torque at the ground; Ben is right about speed.
+- A larger wheel increases the distance traveled per revolution, so for the same motor speed, the robot moves faster. But the same motor torque applied to a larger wheel produces more force at the ground (force = torque / radius), so it also gives more traction/torque at the contact patch

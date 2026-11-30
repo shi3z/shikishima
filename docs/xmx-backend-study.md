@@ -321,3 +321,38 @@ The 66 % figure of section 23 was an estimate: it applied the distinct-expert co
 | 16 | 63.5 | 62.7 | 48.6 | 29.6 | 29.9 | 21.7 |
 
 Full == loads only at every T: expansion and DPAS are hidden; the growth with T is in the loads, and the GRF-resident variant shows it is the activation side: each of the ~540 row-block work-groups re-reads the T tokens' activations of its K range (fp32, T x 4 x 64 B per group and thread), at T = 8 ~39 MB of L1 / L2 traffic per projection launch against 11 MB of weights. A thread covering several row blocks with the same K range would read the activations once per several weight tiles (not done yet).
+
+## 27. Exact speculative verification (T > 1 bit-identical to T = 1), fused T > 1 controller / router
+
+**Cause of the plain / hybrid divergence (measured, `src/bin/xi-diverge.rs`, logs in `bench/exactness/`).** Both paths are deterministic (two runs bit-identical). One verify pass of width k from the identical state reached by T = 1 steps gave |delta top-1 logit| up to 0.16 on row 0 and up to 4 on later rows; 128 tokens fed as T = 8 blocks left slot 0 bit-identical but K / V / conv state of deeper slots off by up to 0.3 relative, and 600-1807 of 6144 router visits chose a different expert set (discrete amplification). The plain margin at the first differing token was 0.04 (std prompt) / 0.08 (history). Elimination: with `XIK_CTL_FUSED=0 XIK_RFUSE=0` (T = 1 uses the T > 1 controller and router arithmetic) every row of T = 2..16 verify passes is bit-identical to T = 1, so for T <= 16 the only differing kernels were the T = 1 fused controller (approximate tanh / exp, other K-split order) and the fused router (other K-chunk order). T = 17+ differed again: the int4 attention projections switched to native u4 x s8 DPAS, i.e. **int8 activation quantisation** (a precision change, not only an order change).
+
+**Fix (no change to the T = 1 kernels).** Execution modes in `do_forward`: Decode (T = 1, reference), Verify (`xik_verify`, any T, exact), Prefill (fast by default; `XIK_PREFILL_EXACT=1` = exact). In exact modes: `k_ctl_fusedT<TV, TT, MR>` (controller with the T = 1 fused arithmetic per token; same n x 9 work-groups and two bounded grid barriers; weights loaded and expanded once per launch; multi-row DPAS, repeat count up to 8, two 8-row DPAS for TT = 16; TT 16 with 256 GRF), `router_logits_T` (router_fused decomposition per token), fp16-expansion int4 projections at every T (`w4z_r<16>` chunks of 16, 128 GRF; activation quantisation never used), `XIK_VERIFY_W4N=1` measurement-only override. Defaults: `XIK_CTL_T=2`, `XIK_RTR_T=1`, `XIK_W4Z16=3`.
+
+**Exactness checks** (all bit-identical): final top-1 / top-2 logits and argmax of every row for T = 2, 4, 8, 9, 12, 15, 16, 17, 24, 31, 32, 33, 64 (std and history prompts); K / V cache and conv state of all 48 slots and expert ids of 6144 (layer, pass, position) visits after 128 tokens fed as verify blocks of 2 / 8 / 16 / 17 / 32 / 33 / 64, also with random partial commits (rejection + rollback in 22 of 27 / 14 of 17 / 5 of 6 passes); end to end plain == hybrid == copy-only == DSpark-only token sequences on the 6 tasks + llamaperf standard prompt (256 tokens, temperature 0) and on the LocalMaxxing canonical prompts through xi-serve. Plain decoding output is unchanged from before (prefill keeps its kernels). Not covered by a direct dump: per-slot attention output (covered through the K / V of the following slots and the logits).
+
+**ISA** (offline, `scripts/isa.sh` + `isa_patch -d`): k_ctl_fusedT per-token DPAS TT 8: 160 dpas, 2880 B spill; multi-row TT 4: 34 dpas, no spill; TT 8: 34 dpas (repeat 8), no spill; TT 16: 68 dpas (2 x 8 rows), 4352 B spill at 128 GRF (offline flow does not apply the 256-GRF property; runtime with 256 GRF: T = 16 31.0 -> 30.8 ms, T = 32 53.5 -> 52.9).
+
+**Pass times, ms** (verify mode, `XIK_BENCH_VERIFY=1 --bench-prefill`):
+
+| configuration | T=1 | 2 | 4 | 8 | 16 | 24 | 32 | 64 |
+|---|---|---|---|---|---|---|---|---|
+| before (old verify kernels, not exact) | 9.0 | 13.3 | 16.5 | 21.0 | 30.8 | 42.1 | 48.2 | 74.1 |
+| fused ctl + router, native int8 T > 16 (not exact) | 9.0 | 12.0 | 15.4 | 20.2 | 30.4 | 41.7 | 47.9 | 74.6 |
+| exact, controller per-token DPAS | 9.0 | 12.4 | 16.0 | 21.2 | 32.0 | 47.2 | 56.2 | 93.3 |
+| exact, multi-row DPAS | 9.0 | 12.0 | 15.4 | 20.2 | 30.3 | 44.7 | 52.7 | 86.2 |
+| exact, multi-row + w4z_r<16> chunks (default) | 9.0 | | | 20.2 | 29.5 | 43.9 | 51.2 | 83.5 |
+
+Controller / router fusion: -10 % at T = 2, -4 % at T = 8. Cost of exactness (no int8 activations at T > 16): +2.2 ms at T = 24, +3.3 ms at T = 32, +9 ms at T = 64. Negative: `w4z_r<32>` with 256 GRF (XIK_W4Z16=1): T = 32 58.4 ms (occupancy and SLM 24 KB per work-group).
+
+**Prefill modes** (T = 256 chunks): fast 253.7 ms (1009 tok/s), exact 300.3 ms (852 tok/s); T = 64: 74.3 vs 83.7 ms. The two prefills give different generations on 5 of 7 prompts (first differing token 26-199): fast prefill is not equivalent; which is more accurate is not measured yet.
+
+**Decode, 6 tasks x (1 warm-up + 5), decode-only tok/s** (`bench/spec_modes`, r3 = exact verify, plain output identical to r1):
+
+| | plain | copy only | DSpark only | hybrid | std prompt hybrid |
+|---|---|---|---|---|---|
+| r1 old kernels (hybrid != plain on 4 of 7) | 108.1 | 170.6 | 156.8 | 181.5 | 178.7 |
+| r1 near-tie fallback tau 0.5 (still != on 3 of 7) | | | | 170.6 | 183.2 |
+| r1 unfused exact mode (plain 93.7) | 93.7 | | | 128.8 | 169.9 |
+| r3 exact verify (identical on 7 of 7, every mode) | 108.0 | 170.9 | 157.6 | 179.2 | 195.1 |
+
+The hybrid controller does not always pick the best source (std: copy only 212.9 > hybrid 195.1; code: DSpark only 158.0 > hybrid 144.7): next target.

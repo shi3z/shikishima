@@ -1,0 +1,30 @@
+```python
+#!/usr/bin/env python3
+"""logtally - per-service log record tallies and latency percentiles."""
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+
+LEVELS = ("DEBUG", "INFO", "WARN", "ERROR")
+
+def parse_ts(s):
+    # Accepts 'Z' suffix and offsets; returns aware datetime or None.
+    if not isinstance(s, str):
+        return None
+    t = s.strip()
+    if t.endswith("Z"):
+        t = t[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(t)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        # Treat naive timestamps as UTC (documented behavior).
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+def percentile(values, p):
+    # Nearest-rank / linear interpolation on sorted values.
+    if not values:
+

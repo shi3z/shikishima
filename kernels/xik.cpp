@@ -190,6 +190,16 @@ struct xik_ctx {
 // diagnostics: experts chosen per (layer, pass, position), filled only with XIK_DIAG_ROUTE
 static thread_local std::map<std::array<int, 3>, std::array<int32_t, TOPK>> g_diag_route;
 static thread_local float *g_top2 = nullptr;  // [max_tokens][2] top-1 / top-2 logits (XIK_TOP2)
+// Execution mode of the pass being enqueued (set by do_forward):
+//   Decode  - T == 1 plain step: the reference arithmetic (fused controller / router, fp16-expansion int4 GEMV)
+//   Verify  - speculative verification (xik_verify, deferred commit), any T: EXACT mode, every token sees the Decode arithmetic bit for bit
+//             (T > 1 controller k_ctl_fusedT, router_logits_T, fp16-expansion int4 projections; no activation quantisation, whatever T is)
+//   Prefill - prompt passes: FAST mode by default (native u4 x s8 DPAS with int8 activations for T > 16, unfused controller / router);
+//             XIK_PREFILL_EXACT=1 runs prefill in the exact mode too (to measure the precision difference of the fast prefill)
+enum class XMode { Decode, Verify, Prefill };
+static thread_local XMode g_mode = XMode::Decode;
+static bool prefill_exact() { static const bool v = getenv("XIK_PREFILL_EXACT") && atoi(getenv("XIK_PREFILL_EXACT")) != 0; return v; }
+static bool exact_mode() { return g_mode != XMode::Prefill || prefill_exact(); }
 
 namespace {
 
@@ -4755,7 +4765,8 @@ static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
   const bool tm = getenv("XIK_W4TM") != nullptr;
   static const bool pe_on = getenv("XIK_W4PE") && atoi(getenv("XIK_W4PE")) != 0;
   const bool pe = pe_on;
-  c->q.parallel_for(nd_range<1>((size_t)a.total_wg * KSD, KSD), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+  sycl::ext::oneapi::experimental::properties pr{sycl::ext::intel::experimental::grf_size<(R > 16 ? 256 : 128)>};
+  c->q.parallel_for(nd_range<1>((size_t)a.total_wg * KSD, KSD), pr, [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
     using namespace es;
     slm_init<KSD * 16 * R * 4>();
     const int wgi = (int)it.get_group(0), tid = (int)it.get_local_id(0);
@@ -4809,7 +4820,16 @@ static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
         }
         simd<float, 16 * R> z = 0.f;
         if constexpr (ABL == 1) { simd<int32_t, 16 * R> f = 0; f.template select<16, 1>(0) = cur.template select<16, 1>(32 * t).template bit_cast_view<int32_t>().read() ^ cur.template select<16, 1>(32 * t + 16).template bit_cast_view<int32_t>().read(); f.template select<8 * R, 1>(0) ^= av; ag += convert<float>(f); }
-        else ag = xmx::dpas<8, R, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
+        else if constexpr (R <= 8) ag = xmx::dpas<8, R, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
+        else {  // R > 8: 8-row DPAS chunks on the same expanded weight tile (every row: the operations of the R <= 8 kernel)
+#pragma unroll
+          for (int hh = 0; hh < R / 8; hh++) {
+            simd<float, 128> ah = ag.template select<128, 1>(128 * hh);
+            simd<float, 128> z8 = 0.f;
+            simd<int32_t, 64> a8 = av.template select<64, 1>(64 * hh);
+            ag.template select<128, 1>(128 * hh) = xmx::dpas<8, 8, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z8 : ah, bi, a8);
+          }
+        }
       }
       simd<uint16_t, 32> sv16 = scur.template bit_cast_view<uint16_t>();
       simd<uint16_t, 16> slo = sv16.template select<16, 2>(0);
@@ -4950,7 +4970,9 @@ static void w4z_rx(xik_ctx *c, const W4Args &a, const W4AuxArr &aux, int t0, int
 // XIK_W4N: 1 = native u4 x s8 DPAS for T = 17..64 (prefill-sized passes; decode / verify T <= 16 keep the fp16-expansion kernel), 2 = native for every T
 static int w4n_mode() { static const int v = getenv("XIK_W4N") ? atoi(getenv("XIK_W4N")) : 1; return v; }
 static bool w4n_on() { return w4n_mode() != 0; }
-static bool w4n_use(int T) { return w4n_mode() == 2 || (w4n_mode() == 1 && T > 16); }
+// native int8-activation path only in the fast prefill mode (exact modes never quantise activations, whatever T is)
+static bool w4n_dbg_verify() { static const bool v = getenv("XIK_VERIFY_W4N") && atoi(getenv("XIK_VERIFY_W4N")) != 0; return v; }  // measurement only: NOT exact
+static bool w4n_use(int T) { return (!exact_mode() || (w4n_dbg_verify() && g_mode == XMode::Verify)) && (w4n_mode() == 2 || (w4n_mode() == 1 && T > 16)); }
 static void k_aq(xik_ctx *c, const float *X, int ldx, int T, int K, int32_t *aq, float *as, int32_t *asum, bool perm = true, bool rec = false) {
   const int ngrp = K / 64;
   if (rec) {
@@ -5580,6 +5602,19 @@ static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
   }
   static const bool w4z8p = getenv("XIK_W4Z8P") && atoi(getenv("XIK_W4Z8P")) != 0;
   bool k23_ = true, k30_ = true; for (int i = 0; i < a.n; i++) { k23_ = k23_ && a.s[i].K == 2304; k30_ = k30_ && a.s[i].K == 3072; }
+  // XIK_W4Z16=1: passes wider than 8 tokens run 16 / 32 tokens per launch (weights read and expanded once for all of them; bit-identical rows)
+  static const int w4z16 = getenv("XIK_W4Z16") ? atoi(getenv("XIK_W4Z16")) : 3;  // default 3 (chunks of 16, R = 16, 128 GRF; 1 = R 32 with 256 GRF: slower, docs section 27)
+  if (w4z16 && T > 8 && !tl_w4z_abl && !w4z8p) {
+    const int cw = w4z16 == 3 ? 16 : 32;  // 3: chunks of 16 tokens (R = 16, 128 GRF)
+    for (int t0 = 0; t0 < T; t0 += cw) {
+      const int n = std::min(cw, T - t0);
+      if (n <= 8) { if (n == 1) w4z_r<1>(c, a, t0, n); else if (n == 2) w4z_r<2>(c, a, t0, n); else if (n <= 4) w4z_r<4>(c, a, t0, n); else w4z_r<8>(c, a, t0, n); }
+      else if (n <= 16) w4z_r<16>(c, a, t0, n);
+      else if (n <= 24 && w4z16 >= 2) w4z_r<24>(c, a, t0, n);
+      else w4z_r<32>(c, a, t0, n);
+    }
+    return;
+  }
   for (int t0 = 0; t0 < T; t0 += 8) {
     const int n = std::min(8, T - t0);
     if (w4z8p && n > 1 && !getenv("XIK_W4TM") && (k23_ || k30_)) {
@@ -6943,7 +6978,9 @@ void k_ctl_fused(xik_ctx *c, const CtlFArgs &a, int n) {
 template <int TV, int TT, bool MR = false>
 void k_ctl_fusedT(xik_ctx *c, const CtlFArgs &a, int n, int nt) {
   const uint32_t nwg = (uint32_t)n * 9;
-  c->q.parallel_for(nd_range<1>((size_t)nwg * 8, 8), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+  // TT == 16 spills 4.3 KB per thread with 128 GRF: 256 GRF (27 work-groups x 8 threads stay far below the resident-thread limit of the grid barrier)
+  sycl::ext::oneapi::experimental::properties pr{sycl::ext::intel::experimental::grf_size<(TT > 8 ? 256 : 128)>};
+  c->q.parallel_for(nd_range<1>((size_t)nwg * 8, 8), pr, [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
     using namespace sycl::ext::intel::esimd;
     slm_init<8 * TT * 4>();
     const int wg = (int)it.get_group(0), tid = (int)it.get_local_id(0);
@@ -7156,8 +7193,8 @@ void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **
   static const int ctl_mode = getenv("XIK_CTL_FUSED") ? atoi(getenv("XIK_CTL_FUSED")) : 3;  // default 3 (T == 1 only; APPROXIMATE: exp/inv tanh, K-split order of the down GEMV differs by rounding); XIK_CTL_FUSED=0 restores the SYCL controller chain  // 0 off, 1 fused tail, 2 tail + compare, 3 fully fused (pairnorm + down + tail), 4 fully fused + compare
   static const int ctl_tv = getenv("XIK_CTL_TANH") ? atoi(getenv("XIK_CTL_TANH")) : 0;
   // XIK_CTL_T=1: T > 1 calls run the T == 1 fused arithmetic token by token (k_ctl_fusedT), so verify passes match plain decoding bit for bit
-  static const bool ctl_t_on = getenv("XIK_CTL_T") && atoi(getenv("XIK_CTL_T")) != 0;
-  if (ctl_t_on && ctl_mode >= 3 && ctl_mode != 4 && T > 1 && n <= 3) {
+  static const bool ctl_t_on = !getenv("XIK_CTL_T") || atoi(getenv("XIK_CTL_T")) != 0;  // default on (2: multi-row DPAS)
+  if (ctl_t_on && exact_mode() && ctl_mode >= 3 && ctl_mode != 4 && T > 1 && n <= 3) {
     bool ok = true;
     for (int j = 0; j < n; j++) ok = ok && g_fp8_scale.count(lw.ctl_gain[cid[j]]) && g_fp8_scale.count(lw.ctl_forget[cid[j]]) && g_fp8_scale.count(lw.ctl_down[cid[j]]);
     if (ok) {
@@ -7168,7 +7205,7 @@ void run_ctl(xik_ctx *c, const LayerW &lw, const int *cid, int n, const float **
         vbT = sycl::malloc_device<float>((size_t)3 * TTC * D, c->q.q); hpT = sycl::malloc_device<float>((size_t)3 * TTC * 1024, c->q.q);
       }
       static const int ctl_tv2 = getenv("XIK_CTL_TANH") ? atoi(getenv("XIK_CTL_TANH")) : 0;
-      static const int ctl_t_mode = atoi(getenv("XIK_CTL_T"));
+      static const int ctl_t_mode = getenv("XIK_CTL_T") ? atoi(getenv("XIK_CTL_T")) : 2;
       const int chunk = ctl_t_mode >= 2 ? (T <= 4 ? 4 : T <= 8 ? 8 : 16) : 8;
       for (int t0 = 0; t0 < T; t0 += chunk) {
         const int nt = std::min(chunk, T - t0);
@@ -7508,8 +7545,8 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
   const bool fused_grp = rfuse && rgrp && T == 1 && !fr && !rr_active && !abl_mask();
   if (rfuse && T == 1 && !fr && !rr_active && !abl_mask()) { if (pfon && pf_nl >= 0) pf_set(g_ablk[pf_nl], 0, pf_ro); router_fused(c, lw, fused_grp, (fused_grp && lw.w3p) ? p3_bufs(c).aq1 : nullptr); }
   else {
-    static const bool rtr_t = getenv("XIK_RTR_T") && atoi(getenv("XIK_RTR_T")) != 0;  // T > 1 logits with the router_fused arithmetic (bit-identical to T == 1)
-    if (rtr_t && rfuse && T > 1 && !fr && !rr_active && !abl_mask()) router_logits_T(c, lw, T);
+    static const bool rtr_t = !getenv("XIK_RTR_T") || atoi(getenv("XIK_RTR_T")) != 0;  // default on  // T > 1 logits with the router_fused arithmetic (bit-identical to T == 1)
+    if (rtr_t && exact_mode() && rfuse && T > 1 && !fr && !rr_active && !abl_mask()) router_logits_T(c, lw, T);
     else gemv_bf16_old(c, lw.router, c->in[0], D, c->tmp1, NE, NE, D, T, false);
     if (fr) k_route_fused1(c, lw); else k_router(c, lw, T);
   }
@@ -7725,6 +7762,7 @@ static void enqueue_body(xik_ctx *c, int T, int rows, bool out_argmax, int pos0)
 static int do_forward(xik_ctx *c, const int32_t *ids, int T, float *logits_last, int32_t *out_argmax, bool defer) {
   try {
     c->defer = defer;
+    g_mode = defer ? XMode::Verify : (T == 1 ? XMode::Decode : XMode::Prefill);
     if (T < 1 || T > c->max_tokens) throw std::runtime_error("bad T");
     if (c->pos + T > c->max_ctx) throw std::runtime_error("context overflow");
     if (c->pos + T > 8192) throw std::runtime_error("log-scaling beyond 8192 tokens not implemented yet");

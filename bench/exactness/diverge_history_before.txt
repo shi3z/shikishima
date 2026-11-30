@@ -1,0 +1,33 @@
+[1] plain T=1 run twice: tokens identical true | all top-1/top-2 logits bit-identical true
+    plain margins (top1 - top2, softcapped logits): n 255 mean 5.58470 p50 4.56230 p99 17.96004 max 19.73018
+    rows with margin <= 0.01: 0
+    rows with margin <= 0.03: 0
+    rows with margin <= 0.1: 6
+    rows with margin <= 0.3: 12
+[2] one T=k verify pass from the identical state reached by T=1 steps (rows vs the T=1 rows at the same positions)
+    T= 2: |d top1| row 0 (same input state): n 11 mean 0.01684 p50 0.00744 p99 0.11394 max 0.11394 | rows 1.. : n 11 mean 0.04840 p50 0.05403 p99 0.11037 max 0.11037 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 4: |d top1| row 0 (same input state): n 11 mean 0.01684 p50 0.00744 p99 0.11394 max 0.11394 | rows 1.. : n 33 mean 0.05723 p50 0.02996 p99 0.28090 max 0.28090 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 8: |d top1| row 0 (same input state): n 10 mean 0.01847 p50 0.00989 p99 0.11394 max 0.11394 | rows 1.. : n 70 mean 0.04816 p50 0.01875 p99 0.63101 max 0.63101 | argmax flips 0 | T=k pass bit-reproducible true
+    T=16: |d top1| row 0 (same input state): n 10 mean 0.01847 p50 0.00989 p99 0.11394 max 0.11394 | rows 1.. : n 150 mean 0.04959 p50 0.02061 p99 0.38601 max 0.63101 | argmax flips 0 | T=k pass bit-reproducible true
+    T=32: |d top1| row 0 (same input state): n 9 mean 0.02162 p50 0.01536 p99 0.08313 max 0.08313 | rows 1.. : n 279 mean 0.08149 p50 0.03193 p99 0.84797 max 1.37600 | argmax flips 0 | T=k pass bit-reproducible true
+[3] first 128 generated tokens fed as T=8 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot  1: K rel.err 6.52e-5 (137 of 131072 values differ) | V 5.84e-5 (3959) | conv state 2.51e-3 (4639 of 19968)
+    slot  5: K rel.err 5.08e-3 (85968 of 131072 values differ) | V 6.24e-3 (127964) | conv state 9.87e-3 (14847 of 19968)
+    slot 11: K rel.err 2.59e-2 (109937 of 131072 values differ) | V 4.60e-2 (130048) | conv state 7.04e-2 (18579 of 19968)
+    slot 17: K rel.err 2.25e-2 (111949 of 131072 values differ) | V 3.47e-2 (130048) | conv state 5.99e-2 (18528 of 19968)
+    slot 23: K rel.err 2.63e-2 (115765 of 131072 values differ) | V 9.11e-3 (131072) | conv state 1.18e-2 (16087 of 19968)
+    slot 29: K rel.err 3.46e-2 (116732 of 131072 values differ) | V 5.64e-2 (131072) | conv state 1.60e-1 (18812 of 19968)
+    slot 35: K rel.err 3.02e-2 (116637 of 131072 values differ) | V 5.63e-2 (131072) | conv state 3.31e-2 (18298 of 19968)
+    slot 41: K rel.err 3.96e-2 (118804 of 131072 values differ) | V 6.62e-2 (131072) | conv state 4.75e-2 (18633 of 19968)
+    slot 47: K rel.err 2.81e-2 (115055 of 131072 values differ) | V 4.22e-2 (131072) | conv state 1.85e-2 (17793 of 19968)
+    worst slot: K 4.73e-2 V 6.87e-2 conv 1.60e-1
+    routing (layer, pass, position) visits: identical 4203 | same expert set, other order 1341 | different expert set 600 | not recorded 0
+    next T=1 row after both: top1 23.73458 / 23.82183 (|d| 0.08725), margin 5.39428 / 5.42708
+[4] hybrid: 256 tokens, copy acc 36 / dspark acc 15, plain rounds 175, fallbacks 0 (changed 0)
+    shared prefix, hybrid rows of pass width  1: |d top1| vs plain n 20 mean 0.03967 p50 0.02308 p99 0.27365 max 0.27365
+    shared prefix, hybrid rows of pass width  8: |d top1| vs plain n 9 mean 0.05443 p50 0.00800 p99 0.35664 max 0.35664
+    first different token: index 27 (position 36): plain "." vs hybrid " caused"
+    context: ..." system, the unequal social structure, and the financial crisis"
+    plain T=1 row: top1 26.14487 top2 26.06819 margin 0.07668
+    hybrid row (pass width 1, row 0): token " caused" top1 26.08117 top2 26.04060 margin 0.04058

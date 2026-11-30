@@ -1,0 +1,2 @@
+load 9.5s
+plain 256 tok x5: median 73.17 min 73.16 max 73.23 tok/s (wall, prefill included) | decode-only median 98.80 | prefill 624 tok 907 ms
