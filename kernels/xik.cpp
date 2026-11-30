@@ -2686,8 +2686,37 @@ static void moe_fp8_t1(xik_ctx *c, const F8T1Args a, int maxslots) {
     moe_fp8_body<1, 1, 0, 0, 0>(wp, sp, xs, a.ldx, a.w13 != 0, ids, 1, a.per, Yk, a.ldy, rb, wst, sst);
   });
 }
+// T > 1: same, with up to N tokens of a slot handled by moe_fp8_body<N, 1> (slots with <= 8 tokens)
+template <int N>
+static void moe_fp8_tN(xik_ctx *c, const F8T1Args a, int maxslots) {
+  c->q.parallel_for(nd_range<1>((size_t)maxslots * a.nrb * a.ksv, expert_lws()), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+    using namespace es;
+    const size_t gid = it.get_global_id(0);
+    const int ks = (int)(gid % a.ksv); const size_t r1 = gid / a.ksv; const int rb = (int)(r1 % a.nrb), j = (int)(r1 / a.nrb);
+    simd<int32_t, 16> d = block_load<int32_t, 16>(a.desc + j * 16);
+    const int cnt = d[1];
+    if (cnt <= 0) return;
+    const int e = d[0];
+    const size_t wst = (size_t)a.nrb * 256, sst = (size_t)a.nrb * 8;
+    const uint32_t *wp = reinterpret_cast<const uint32_t *>(a.Wp) + (((size_t)e * a.nst + ks * a.per) * a.nrb + rb) * 256;
+    const uint32_t *sp = reinterpret_cast<const uint32_t *>(a.Sp) + (((size_t)e * a.nst + ks * a.per) * a.nrb + rb) * 8;
+    const sycl::half *xs = a.X16 + (size_t)ks * a.per * 64;
+    float *Yk = a.Y + (size_t)ks * a.ystride;
+    int32_t ids[8];
+#pragma unroll
+    for (int r = 0; r < 8; r++) ids[r] = d[2 + r];
+    moe_fp8_body<N, 1, 0, 0, 0>(wp, sp, xs, a.ldx, a.w13 != 0, ids, cnt, a.per, Yk, a.ldy, rb, wst, sst);
+  });
+}
 void moe_fp8g(xik_ctx *c, const uint8_t *Wp, const uint8_t *Sp, const sycl::half *X16, int ldx, bool w13, int maxper,
               int maxslots, int rows, int K, float *Y, int ldy, size_t ystride) {
+  static const int f8tn = getenv("XIK_F8TN") ? atoi(getenv("XIK_F8TN")) : 0;  // T > 1, slots with <= 8 tokens: single-struct kernel per token-count class
+  if (f8tn && maxper > 1 && maxper <= 8 && fp8_cfg() == 1 && fp8_pf() == 0 && (!getenv("XIK_F8TM") || atoi(getenv("XIK_F8TM")) != 0) && !getenv("XIK_FP8E_POL")) {
+    const int ksv = fp8_ks(), nst = K / 64;
+    F8T1Args fa{Wp, Sp, X16, c->desc, Y, ldx, w13 ? 1 : 0, rows / 16, nst, nst / ksv, ksv, ldy, ystride};
+    if (maxper <= 2) moe_fp8_tN<2>(c, fa, maxslots); else if (maxper <= 4) moe_fp8_tN<4>(c, fa, maxslots); else moe_fp8_tN<8>(c, fa, maxslots);
+    return;
+  }
   static const int f8t1 = getenv("XIK_F8T1") ? atoi(getenv("XIK_F8T1")) : 0;
   if (f8t1 && maxper <= 1 && fp8_cfg() == 1 && fp8_pf() == 0 && (!getenv("XIK_F8TM") || atoi(getenv("XIK_F8TM")) != 0) && !getenv("XIK_FP8E_POL")) {
     const int ksv = fp8_ks(), nst = K / 64;
@@ -4948,6 +4977,86 @@ static bool w4np_on() { static const bool v = !getenv("XIK_W4NP") || atoi(getenv
 // T = 1 int4 GEMV with all of a thread's loads issued up front (XIK_W4Z1P): PER = K / 64 / 12 groups (3 for K = 2304, 4 for K = 3072) of weights, scales and
 // activations are requested before the first expansion, so the thread has its whole stream (PER x 512 B weights) in flight instead of one group ahead.
 // Arithmetic, accumulation order and the reduction over the 12 threads are those of w4z_r<1, 12> (identical results).
+// T = 2..8 int4 GEMV with all of a thread's weight / scale loads issued up front (XIK_W4Z8P): PER groups of 512 B in flight; activations per group as in
+// w4z_r<R, 12>; per-token update as an explicit fused multiply-add (the form the compiled w4z_r uses).
+template <int R, int PER>
+static void w4z_rRp(xik_ctx *c, const W4Args &a, int t0, int nt) {
+  constexpr int KSD = 12, KK = PER * KSD * 64;
+  c->q.parallel_for(nd_range<1>((size_t)a.total_wg * KSD, KSD), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
+    using namespace es;
+    slm_init<KSD * 16 * R * 4>();
+    const int wgi = (int)it.get_group(0), tid = (int)it.get_local_id(0);
+    W4Seg sd = a.s[0];
+#pragma unroll
+    for (int i_ = 1; i_ < 8; i_++) if (i_ < a.n && wgi >= a.s[i_].wg0) sd = a.s[i_];
+    const int rb = wgi - sd.wg0, ngrp = KK / 64, g0 = tid * PER;
+    const uint32_t *wp = sd.W + ((size_t)rb * (KK / 32) + (size_t)g0 * 2) * 64;
+    const uint32_t *sp = sd.SZ + ((size_t)rb * ngrp + g0) * 16;
+    simd<uint32_t, 128> wb[PER]; simd<uint32_t, 16> sb[PER];
+#pragma unroll
+    for (int g = 0; g < PER; g++) { wb[g].template select<64, 1>(0) = block_load<uint32_t, 64>(wp + (size_t)g * 128); wb[g].template select<64, 1>(64) = block_load<uint32_t, 64>(wp + (size_t)g * 128 + 64); }
+#pragma unroll
+    for (int g = 0; g < PER; g++) sb[g] = block_load<uint32_t, 16>(sp + (size_t)g * 16);
+    simd<float, 16 * R> acc = 0.f;
+#pragma unroll
+    for (int g = 0; g < PER; g++) {
+      simd<uint32_t, 16> zpair = (sb[g] >> 16) * 0x10001u;
+      simd<float, 16 * R> ag = 0.f;
+#pragma unroll
+      for (int t = 0; t < 4; t++) {
+        simd<uint32_t, 128> B;
+#pragma unroll
+        for (int h = 0; h < 2; h++) {
+          simd<uint32_t, 16> x = wb[g].template select<16, 1>(64 * (t / 2) + 16 * (2 * (t % 2) + h));
+#pragma unroll
+          for (int pp = 0; pp < 4; pp++) {
+            simd<uint32_t, 16> v = (pp == 0 ? x : (x >> (4 * pp))) & 0x000F000Fu;
+            B.template select<16, 1>(16 * (4 * h + pp)) = v | 0x64006400u;
+          }
+        }
+        simd<sycl::half, 256> bh = B.template bit_cast_view<sycl::half>();
+        simd<uint32_t, 128> Z;
+#pragma unroll
+        for (int i = 0; i < 8; i++) Z.template select<16, 1>(16 * i) = zpair;
+        bh -= Z.template bit_cast_view<sycl::half>();
+        simd<int32_t, 128> bi = bh.template bit_cast_view<int32_t>();
+        simd<int32_t, 8 * R> av;
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          simd<float, 16> xv; xv.copy_from(sd.X + (size_t)(t0 + (r < nt ? r : 0)) * sd.ldx + (size_t)(g0 + g) * 64 + t * 16);
+          simd<sycl::half, 16> xh = xv;
+          av.template select<8, 1>(8 * r) = xh.template bit_cast_view<int32_t>();
+        }
+        simd<float, 16 * R> z = 0.f;
+        ag = xmx::dpas<8, R, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
+      }
+      simd<uint16_t, 32> sv16 = sb[g].template bit_cast_view<uint16_t>();
+      simd<uint16_t, 16> slo = sv16.template select<16, 2>(0);
+      simd<sycl::half, 16> sh = slo.template bit_cast_view<sycl::half>();
+      simd<float, 16> sf = sh;
+#pragma unroll
+      for (int r = 0; r < R; r++) { simd<float, 16> ac = acc.template select<16, 1>(16 * r); simd<float, 16> agr = ag.template select<16, 1>(16 * r); acc.template select<16, 1>(16 * r) = sycl::ext::intel::experimental::esimd::fma(agr, sf, ac); }
+    }
+    slm_block_store<float, 16 * R>(tid * 16 * R * 4, acc);
+    barrier();
+    if (tid == 0) {
+      simd<float, 16 * R> sum = slm_block_load<float, 16 * R>(0);
+      for (int j = 1; j < KSD; j++) sum += slm_block_load<float, 16 * R>(j * 16 * R * 4);
+      if (sd.rnd) {
+        simd<uint32_t, 16 * R> u = sum.template bit_cast_view<uint32_t>();
+        u += 0x7FFFu + ((u >> 16) & 1u); u &= 0xFFFF0000u;
+        sum = u.template bit_cast_view<float>();
+      }
+#pragma unroll
+      for (int r = 0; r < R; r++)
+        if (r < nt) {
+          simd<float, 16> o = sum.template select<16, 1>(16 * r);
+          if ((rb + 1) * 16 <= sd.rows) o.copy_to(sd.Y + (size_t)(t0 + r) * sd.ldy + rb * 16);
+          else for (int i = 0; i < 16; i++) if (rb * 16 + i < sd.rows) sd.Y[(size_t)(t0 + r) * sd.ldy + rb * 16 + i] = o[i];
+        }
+    }
+  });
+}
 template <int PER>
 static void w4z_r1p(xik_ctx *c, const W4Args &a) {
   constexpr int KSD = 12, KK = PER * KSD * 64;
@@ -5217,8 +5326,16 @@ static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
     if (k23) { w4z_r1p<3>(c, a); return; }
     if (k30) { w4z_r1p<4>(c, a); return; }
   }
+  static const bool w4z8p = getenv("XIK_W4Z8P") && atoi(getenv("XIK_W4Z8P")) != 0;
+  bool k23_ = true, k30_ = true; for (int i = 0; i < a.n; i++) { k23_ = k23_ && a.s[i].K == 2304; k30_ = k30_ && a.s[i].K == 3072; }
   for (int t0 = 0; t0 < T; t0 += 8) {
     const int n = std::min(8, T - t0);
+    if (w4z8p && n > 1 && !getenv("XIK_W4TM") && (k23_ || k30_)) {
+      if (n <= 2) { if (k23_) w4z_rRp<2, 3>(c, a, t0, n); else w4z_rRp<2, 4>(c, a, t0, n); }
+      else if (n <= 4) { if (k23_) w4z_rRp<4, 3>(c, a, t0, n); else w4z_rRp<4, 4>(c, a, t0, n); }
+      else { if (k23_) w4z_rRp<8, 3>(c, a, t0, n); else w4z_rRp<8, 4>(c, a, t0, n); }
+      continue;
+    }
     if (n == 1) w4z_r<1>(c, a, t0, n);
     else if (n == 2) w4z_r<2>(c, a, t0, n);
     else if (n <= 4) w4z_r<4>(c, a, t0, n);
