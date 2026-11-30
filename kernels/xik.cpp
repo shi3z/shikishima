@@ -4690,7 +4690,7 @@ static void k_w4zpack(xik_ctx *c, const uint16_t *w, int rows, int K, int asym, 
 }
 namespace {
 // W4A16 GEMV over several matrices in one launch: one work-group of KSD = 12 threads per 16-row block, K split in KSD parts of K/64/12 groups (3 or 4), partials summed in thread order.
-template <int R, int KSD = 12>
+template <int R, int KSD = 12, int ABL = 0>
 static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
   const bool tm = getenv("XIK_W4TM") != nullptr;
   static const bool pe_on = getenv("XIK_W4PE") && atoi(getenv("XIK_W4PE")) != 0;
@@ -4715,7 +4715,7 @@ static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
     simd<uint32_t, 16> scur = block_load<uint32_t, 16>(sp);
     for (int g = 0; g < per; g++) {
       simd<uint32_t, 16> snx;
-      if (g + 1 < per) {
+      if (g + 1 < per && ABL != 2) {
         nxt.template select<64, 1>(0) = block_load<uint32_t, 64>(wp + (size_t)(g + 1) * wst);
         nxt.template select<64, 1>(64) = block_load<uint32_t, 64>(wp + (size_t)(g + 1) * wst + 64);
         snx = block_load<uint32_t, 16>(sp + (size_t)(g + 1) * sst);
@@ -4748,7 +4748,8 @@ static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
           av.template select<8, 1>(8 * r) = xh.template bit_cast_view<int32_t>();
         }
         simd<float, 16 * R> z = 0.f;
-        ag = xmx::dpas<8, R, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
+        if constexpr (ABL == 1) { simd<int32_t, 16 * R> f = 0; f.template select<16, 1>(0) = cur.template select<16, 1>(32 * t).template bit_cast_view<int32_t>().read() ^ cur.template select<16, 1>(32 * t + 16).template bit_cast_view<int32_t>().read(); f.template select<8 * R, 1>(0) ^= av; ag += convert<float>(f); }
+        else ag = xmx::dpas<8, R, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
       }
       simd<uint16_t, 32> sv16 = scur.template bit_cast_view<uint16_t>();
       simd<uint16_t, 16> slo = sv16.template select<16, 2>(0);
@@ -4756,7 +4757,7 @@ static void w4z_r(xik_ctx *c, const W4Args &a, int t0, int nt) {
       simd<float, 16> sf = sh;
 #pragma unroll
       for (int r = 0; r < R; r++) acc.template select<16, 1>(16 * r) += ag.template select<16, 1>(16 * r) * sf;
-      if (g + 1 < per) { cur = nxt; scur = snx; }
+      if (g + 1 < per && ABL != 2) { cur = nxt; scur = snx; }
     }
     slm_block_store<float, 16 * R>(tid * 16 * R * 4, acc);
     barrier();
@@ -5218,7 +5219,7 @@ static void w4z_rRp(xik_ctx *c, const W4Args &a, int t0, int nt) {
     }
   });
 }
-template <int PER>
+template <int PER, int ABL = 0>
 static void w4z_r1p(xik_ctx *c, const W4Args &a) {
   constexpr int KSD = 12, KK = PER * KSD * 64;
   c->q.parallel_for(nd_range<1>((size_t)a.total_wg * KSD, KSD), [=](nd_item<1> it) SYCL_ESIMD_KERNEL {
@@ -5234,6 +5235,7 @@ static void w4z_r1p(xik_ctx *c, const W4Args &a) {
     simd<uint32_t, 128> wb[PER]; simd<uint32_t, 16> sb[PER]; simd<float, 64> xb[PER];
 #pragma unroll
     for (int g = 0; g < PER; g++) {
+      if (ABL == 2 && g > 0) { wb[g] = wb[0] ^ (uint32_t)g; continue; }
       wb[g].template select<64, 1>(0) = block_load<uint32_t, 64>(wp + (size_t)g * 128);
       wb[g].template select<64, 1>(64) = block_load<uint32_t, 64>(wp + (size_t)g * 128 + 64);
     }
@@ -5268,7 +5270,8 @@ static void w4z_r1p(xik_ctx *c, const W4Args &a) {
         simd<sycl::half, 16> xh = xv;
         simd<int32_t, 8> av = xh.template bit_cast_view<int32_t>();
         simd<float, 16> z = 0.f;
-        ag = xmx::dpas<8, 1, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
+        if constexpr (ABL == 1) { simd<int32_t, 16> f = wb[g].template select<16, 1>(32 * t).template bit_cast_view<int32_t>().read() ^ wb[g].template select<16, 1>(32 * t + 16).template bit_cast_view<int32_t>().read(); f.template select<8, 1>(0) ^= av; ag += convert<float>(f); }
+        else ag = xmx::dpas<8, 1, float, float, int32_t, int32_t, xmx::dpas_argument_type::fp16, xmx::dpas_argument_type::fp16>(t == 0 ? z : ag, bi, av);
       }
       simd<uint16_t, 32> sv16 = sb[g].template bit_cast_view<uint16_t>();
       simd<uint16_t, 16> slo = sv16.template select<16, 2>(0);
@@ -5417,6 +5420,7 @@ static bool isa_p3(xik_ctx *c, const P3IArgs &a, int maxslots) {
   c->q.submit([&](sycl::handler &h) { h.set_args(a); h.parallel_for(sycl::nd_range<1>((size_t)maxslots * a.nrb, expert_lws()), *k); });
   return true;
 }
+thread_local int tl_w4z_abl = 0;  // replay-harness only: 1 loads only, 2 GRF-resident expand + DPAS (timing, wrong numbers)
 static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
   W4Args a = a_in;
   if (w4n_use(T)) {
@@ -5484,6 +5488,8 @@ static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
       if (k23) w4z_r1c<3>(c, cc); else w4z_r1c<4>(c, cc);
       return;
     }
+    if (tl_w4z_abl == 1) { if (k23) w4z_r1p<3, 1>(c, a); else if (k30) w4z_r1p<4, 1>(c, a); if (k23 || k30) return; }
+    if (tl_w4z_abl == 2) { if (k23) w4z_r1p<3, 2>(c, a); else if (k30) w4z_r1p<4, 2>(c, a); if (k23 || k30) return; }
     if (k23) { w4z_r1p<3>(c, a); return; }
     if (k30) { w4z_r1p<4>(c, a); return; }
   }
@@ -5522,6 +5528,8 @@ static void w4z_run(xik_ctx *c, const W4Args &a_in, int T) {
       else { if (k23_) w4z_rRp<8, 3>(c, a, t0, n); else w4z_rRp<8, 4>(c, a, t0, n); }
       continue;
     }
+    if (tl_w4z_abl == 1) { if (n <= 2) w4z_r<2, 12, 1>(c, a, t0, n); else if (n <= 4) w4z_r<4, 12, 1>(c, a, t0, n); else w4z_r<8, 12, 1>(c, a, t0, n); continue; }
+    if (tl_w4z_abl == 2) { if (n <= 2) w4z_r<2, 12, 2>(c, a, t0, n); else if (n <= 4) w4z_r<4, 12, 2>(c, a, t0, n); else w4z_r<8, 12, 2>(c, a, t0, n); continue; }
     if (n == 1) w4z_r<1>(c, a, t0, n);
     else if (n == 2) w4z_r<2>(c, a, t0, n);
     else if (n <= 4) w4z_r<4>(c, a, t0, n);
@@ -8444,6 +8452,29 @@ extern "C" int xik_prof_segments(xik_ctx *c, double *out, int max_seg) {
 // 6 head, 7 the fused launch used by the engine (q,r,sink,gate,k,v).  Returns us/call and logical bytes/call.
 extern "C" int xik_bench_dense(xik_ctx *c, int which, int T, int iters, double *out_us, double *out_bytes, int *out_fp8) {
   try {
+    if (getenv("XIK_BENCH_W4Z")) {  // replay of the engine's int4 attention launches (gemv_multi / gemv_bf16 -> w4z_run) on real layer weights and buffers
+      tl_w4z_abl = getenv("XIK_BENCH_W4Z_ABL") ? atoi(getenv("XIK_BENCH_W4Z_ABL")) : 0;
+      int it = 0; double by = 0;
+      auto run = [&]() {
+        const int l = it++ % NLAYER; const LayerW &lw = c->L[l]; const bool local = is_local(l);
+        if (which == 5) { gemv_bf16(c, lw.wo, c->attn_o, QD, c->ao2, D, D, QD, T, true, 32, 2); return; }
+        GArgs g;
+        g.add(lw.wq, c->in[0], D, c->qb, QD, QD, D, false); g.add(lw.wr, c->in[0], D, c->rb, RD, RD, D, false); g.add(lw.sink, c->in[0], D, c->sinkb, NH, NH, D, false);
+        g.add(lw.gate_attn, c->in[0], D, c->gateb, QD, QD, D, false); g.add(lw.wk, c->in[1], D, c->kb, KVD, KVD, D, true); g.add(lw.wv, c->in[2], D, c->vb, KVD, KVD, D, true);
+        if (!local) { g.add(lw.k_dynw, c->in[1], D, c->dynk, 32, 32, D, false); g.add(lw.v_dynw, c->in[2], D, c->dynv, 32, 32, D, false); }
+        gemv_multi(c, g, T);
+      };
+      { const LayerW &l0 = c->L[0]; const void *ks[9] = {l0.wq, l0.wr, l0.sink, l0.gate_attn, l0.wk, l0.wv, l0.k_dynw, l0.v_dynw, l0.wo};
+        for (int i = 0; i < 9; i++) { if ((which == 5) != (i == 8)) continue; auto f = g_w4alt.find(ks[i]); if (f != g_w4alt.end()) by += (double)(f->second.wb + f->second.sb); } }
+      for (int i = 0; i < 24; i++) run();
+      c->q.wait();
+      auto t0 = std::chrono::steady_clock::now();
+      for (int i = 0; i < iters; i++) run();
+      c->q.wait();
+      *out_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / iters;
+      *out_bytes = by; *out_fp8 = 0; tl_w4z_abl = 0;
+      return 0;
+    }
     int it = 0;
     auto isfp8 = [&](const void *w) { return g_fp8_scale.count(w) > 0; };
     struct M { int rows, K; };
