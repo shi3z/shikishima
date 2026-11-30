@@ -2504,9 +2504,11 @@ ESIMD_INLINE void moe_fp8_body(const uint32_t *wp, const uint32_t *sp, const syc
 #pragma unroll
             for (int q = 0; q < 4; q++) {
               simd<uint32_t, 16> xq = wb[u].template select<16, 1>(64 * t + 16 * q);
-              simd<uint32_t, 16> m0 = xq & 0x00FF00FFu, m1 = (xq >> 8) & 0x00FF00FFu;
-              B.template select<16, 1>(16 * (2 * q)) = fp8_pair(m0);
-              B.template select<16, 1>(16 * (2 * q + 1)) = fp8_pair(m1);
+              // e4m3 -> fp16 bits (value * 2^-8) for bytes 0 / 2 and 1 / 3: the 8 bits are moved to bits 7..14 of each half with one shift and one mask,
+              // then the sign (now bit 14) is carried into bit 15 by adding the masked bit to itself (bit 15 is zero): 4 instructions per pair instead of 6
+              simd<uint32_t, 16> v0 = (xq << 7) & 0x7F807F80u, v1 = (xq >> 1) & 0x7F807F80u;
+              B.template select<16, 1>(16 * (2 * q)) = v0 + (v0 & 0x40004000u);
+              B.template select<16, 1>(16 * (2 * q + 1)) = v1 + (v1 & 0x40004000u);
             }
             simd<int32_t, 8 * R> a;
 #pragma unroll
@@ -2605,7 +2607,7 @@ ESIMD_INLINE void moe_fp8_body_split(const uint32_t *wp, const uint32_t *sp, con
 }
 
 // K split of the MXFP8 expert kernel: one value for every T (results are batch-invariant). Valid: 1,2,3,6 (18 and 36 supertiles).
-static int fp8_ks() { static const int v = getenv("XIK_FP8_KS") ? atoi(getenv("XIK_FP8_KS")) : 2; return v; }
+static int fp8_ks() { static const int v = getenv("XIK_FP8_KS") ? atoi(getenv("XIK_FP8_KS")) : 1; return v; }  // default 1 (was 2): identical output, T=1 +1 %, T=8 pass -2.3 %
 // Kernel variants that differ only in register/pipeline structure (identical arithmetic order => bit-identical results):
 //   0: 128 GRF, NB=2   1: 128 GRF, NB=1   2: 256 GRF, NB=2   3: 256 GRF, NB=1
 static int fp8_pf() { static const int v = getenv("XIK_FP8_PF") ? atoi(getenv("XIK_FP8_PF")) : 0; return v; }
