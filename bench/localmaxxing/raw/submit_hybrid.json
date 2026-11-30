@@ -1,0 +1,46 @@
+{
+ "hfId": "thinkingmachines/Inkling-2-Mini",
+ "hardware": {
+  "hwClass": "DISCRETE_GPU",
+  "gpuName": "Intel Arc Pro B60",
+  "gpuCount": 1,
+  "vramGb": 24,
+  "cpu": "Intel Core i7-8700",
+  "ramGb": 64,
+  "os": "Ubuntu 26.04"
+ },
+ "engineName": "custom",
+ "engineVersion": "XeInkling (Rust host + SYCL/ESIMD kernels for Xe2)",
+ "engineCommit": "46e9a82",
+ "quantization": "INT3-INT4-MXFP8",
+ "backend": "xpu",
+ "promptTokens": 628,
+ "outputTokens": 256,
+ "contextLength": 4096,
+ "batchSize": 1,
+ "prefillTokens": 0,
+ "ttftMs": 713.0,
+ "tokSOut": 182.66,
+ "tokSPrefill": 881.1,
+ "peakVramGb": 17.1,
+ "engineFlags": {
+  "commandSnippet": "XI_SPEC=1 xi-serve <model> 8080 (OpenAI-compatible wrapper, hybrid speculative decoding) ; npx llamaperf-bench --endpoint http://localhost:8080/v1",
+  "concurrency": 1,
+  "specDecoding": true,
+  "specMethod": "prompt_lookup+draft_model (hybrid)",
+  "specDraftModel": "DSpark drafter (bundled)",
+  "specDraftTokens": 310,
+  "specAcceptedTokens": 188,
+  "temperature": 0
+ },
+ "submittedWith": "llamaperf-bench 1.1.0 (standard-1)",
+ "notes": "Single Intel Arc Pro B60 (bought new for JPY 160,000), custom engine XeInkling, greedy decoding with speculative decoding: a controller picks per round between plain decoding, prompt-lookup copy proposals from the request's own history, and a small DSpark draft model; the target model verifies every token. Per measured run (averages of 5): 310 drafted, 188 accepted (copy ~165, drafter ~23), 256 generated. The llamaperf standard-1 prompt repeats one passage and the model continues it in the same words, which favours copy proposals; on our own 6-task suite the same configuration averages 182 tok/s geo-mean (code 150, prose 106). Same weights as the plain run (97.6 tok/s): attention INT4, routed experts INT3 (layers 0-19) and MXFP8, dense FP8. Verification of several tokens per pass uses different kernels than single-token decoding, so near-tie tokens can differ from plain greedy output (seen once in ~1000 chars). llamaperf-bench 1.1.0 standard-1 (~628 prompt tokens, 256 new tokens, 1 warmup + 5 runs, median); gen_tps range 179.2-187.3.",
+ "hardwareCost": [
+  {
+   "component": "Intel Arc Pro B60",
+   "condition": "NEW",
+   "price": 160000,
+   "currency": "JPY"
+  }
+ ]
+}

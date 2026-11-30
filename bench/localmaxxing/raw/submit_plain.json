@@ -1,0 +1,34 @@
+{
+ "hfId": "thinkingmachines/Inkling-2-Mini",
+ "hardware": {
+  "hwClass": "DISCRETE_GPU",
+  "gpuName": "Intel Arc Pro B60",
+  "gpuCount": 1,
+  "vramGb": 24,
+  "cpu": "Intel Core i7-8700",
+  "ramGb": 64,
+  "os": "Ubuntu 26.04"
+ },
+ "engineName": "custom",
+ "engineVersion": "XeInkling (Rust host + SYCL/ESIMD kernels for Xe2)",
+ "engineCommit": "46e9a82",
+ "quantization": "INT3-INT4-MXFP8",
+ "backend": "xpu",
+ "promptTokens": 628,
+ "outputTokens": 256,
+ "contextLength": 4096,
+ "batchSize": 1,
+ "prefillTokens": 0,
+ "ttftMs": 710.0,
+ "tokSOut": 97.57,
+ "tokSPrefill": 885.8,
+ "peakVramGb": 17.1,
+ "engineFlags": {
+  "commandSnippet": "xi-serve <model> 8080 (OpenAI-compatible wrapper, greedy plain decode) ; npx llamaperf-bench --endpoint http://localhost:8080/v1",
+  "concurrency": 1,
+  "specDecoding": false,
+  "temperature": 0
+ },
+ "submittedWith": "llamaperf-bench 1.1.0 (standard-1)",
+ "notes": "Single Intel Arc Pro B60, custom engine XeInkling, plain greedy decoding (no speculative decoding, no draft model, no MTP, single GPU, no CPU offload). Weights: attention projections INT4 (group scales), routed experts INT3 (layers 0-19) and MXFP8 (others), dense FP8. Measured with llamaperf-bench 1.1.0 standard-1 workload (450-word prompt ~628 tokens, 256 new tokens, 1 warmup + 5 runs, median). gen_tps range 97.5-97.6."
+}

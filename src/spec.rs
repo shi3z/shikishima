@@ -340,6 +340,11 @@ pub struct HybridStats {
 /// Plain steps, copy proposals (long, from the request's own history) and the DSpark drafter, whichever the
 /// controller predicts to commit the most tokens per second. Output equals plain greedy decoding of the same weights.
 pub fn generate_hybrid(e: &mut Engine, prompt: &[i32], n: usize, block: usize, max_copy: usize, use_dspark: bool) -> Result<(Vec<i32>, SpecStats, HybridStats), String> {
+    generate_hybrid_cb(e, prompt, n, block, max_copy, use_dspark, &mut |_: &[i32]| true)
+}
+
+/// generate_hybrid with a callback called with the committed tokens after every round (streaming); returning false stops generation.
+pub fn generate_hybrid_cb(e: &mut Engine, prompt: &[i32], n: usize, block: usize, max_copy: usize, use_dspark: bool, on_commit: &mut dyn FnMut(&[i32]) -> bool) -> Result<(Vec<i32>, SpecStats, HybridStats), String> {
     use std::time::Instant;
     let mut out = vec![];
     let mut st = SpecStats::default();
@@ -361,7 +366,7 @@ pub fn generate_hybrid(e: &mut Engine, prompt: &[i32], n: usize, block: usize, m
     while out.len() < n {
         out.push(bonus);
         hist.push(bonus);
-        if out.len() >= n {
+        if out.len() >= n || !on_commit(&out) {
             break;
         }
         let tc = Instant::now();
