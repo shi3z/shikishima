@@ -1,0 +1,343 @@
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293556bf79 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#1  0x000072293556a74f in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722939134caf in ur::level_zero::urEventWait(unsigned int, ur_event_handle_t_* const*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#3  0x000072293c3d1da7 in urEventWait () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#4  0x000072293c252965 in sycl::_V1::detail::event_impl::waitInternal(bool*) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#5  0x000072293c252cad in sycl::_V1::detail::event_impl::wait(bool*) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#6  0x000072293cbaaff4 in xik_draft_impl(xik_ctx*, int, int*, float*) () from /data/inkling/build_exp135/libxik.so
+#7  0x00005ceefc5a3a0f in xeinkling::engine::Engine::draft_conf () at src/engine.rs:144
+#8  xeinkling::spec::generate_hybrid_pol () at src/spec.rs:593
+#9  0x00005ceefc5a2ad0 in xeinkling::spec::generate_hybrid_cb () at src/spec.rs:526
+#10 0x00005ceefc5a2a3b in xeinkling::spec::generate_hybrid () at src/spec.rs:388
+#11 0x00005ceefc3ca35f in xi_run::main () at src/bin/xi-run.rs:419
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+#2  0x000072293c6f5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+#3  0x000072293c7036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+#4  0x0000722935ba1913 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#6  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293cae0710 in sycl::_V1::detail::HostKernelRef<(anonymous namespace)::k_wnorm_t<1>(xik_ctx*, (anonymous namespace)::NormArgs const&, int)::{lambda(sycl::_V1::nd_item<1>)#1}, (anonymous namespace)::k_wnorm_t<1>(xik_ctx*, (anonymous namespace)::NormArgs const&, int)::{lambda(sycl::_V1::nd_item<1>)#1}&, sycl::_V1::nd_item<1>, 1>::getPtr() () from /data/inkling/build_exp135/libxik.so
+#1  0x000072293c2f7ed2 in sycl::_V1::detail::queue_impl::submit_kernel_direct_impl_common(sycl::_V1::detail::KernelData&&, sycl::_V1::detail::HostKernelRefBase&, bool, sycl::_V1::span<sycl::_V1::event const, 18446744073709551615ul>, sycl::_V1::detail::code_location const&, bool) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#2  0x000072293c3c231c in sycl::_V1::detail::queue_impl::submit_kernel_direct_impl(sycl::_V1::detail::NDRDescT const&, sycl::_V1::detail::HostKernelRefBase&, sycl::_V1::detail::DeviceKernelInfo*, bool, sycl::_V1::span<sycl::_V1::event const, 18446744073709551615ul>, sycl::_V1::detail::kernel_launch_properties_v1::PropsHolder<sycl::_V1::ext::oneapi::experimental::work_group_scratch_size, sycl::_V1::ext::intel::experimental::cache_config, sycl::_V1::ext::oneapi::experimental::use_root_sync_key, sycl::_V1::ext::oneapi::experimental::work_group_progress_key, sycl::_V1::ext::oneapi::experimental::sub_group_progress_key, sycl::_V1::ext::oneapi::experimental::work_item_progress_key, sycl::_V1::ext::oneapi::experimental::cuda::cluster_size<1>, sycl::_V1::ext::oneapi::experimental::cuda::cluster_size<2>, sycl::_V1::ext::oneapi::experimental::cuda::cluster_size<3> > const&, sycl::_V1::detail::code_location const&, bool) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#3  0x000072293c3c19d5 in sycl::_V1::submit_kernel_direct_with_event_impl(sycl::_V1::queue const&, sycl::_V1::detail::nd_range_view_v1::nd_range_view const&, sycl::_V1::detail::HostKernelRefBase&, sycl::_V1::detail::DeviceKernelInfo*, sycl::_V1::span<sycl::_V1::event const, 18446744073709551615ul>, sycl::_V1::detail::kernel_launch_properties_v1::PropsHolder<sycl::_V1::ext::oneapi::experimental::work_group_scratch_size, sycl::_V1::ext::intel::experimental::cache_config, sycl::_V1::ext::oneapi::experimental::use_root_sync_key, sycl::_V1::ext::oneapi::experimental::work_group_progress_key, sycl::_V1::ext::oneapi::experimental::sub_group_progress_key, sycl::_V1::ext::oneapi::experimental::work_item_progress_key, sycl::_V1::ext::oneapi::experimental::cuda::cluster_size<1>, sycl::_V1::ext::oneapi::experimental::cuda::cluster_size<2>, sycl::_V1::ext::oneapi::experimental::cuda::cluster_size<3> > const&, sycl::_V1::detail::code_location const&, bool) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#4  0x000072293cae0066 in (anonymous namespace)::k_wnorm(xik_ctx*, (anonymous namespace)::NormArgs const&, int) () from /data/inkling/build_exp135/libxik.so
+#5  0x000072293cb1c8c3 in (anonymous namespace)::run_layer(xik_ctx*, (anonymous namespace)::Fwd&, int, int, int, int, bool) () from /data/inkling/build_exp135/libxik.so
+#6  0x000072293cb16b54 in enqueue_body(xik_ctx*, int, int, bool, int) () from /data/inkling/build_exp135/libxik.so
+#7  0x000072293cb14d40 in do_forward(xik_ctx*, int const*, int, float*, int*, bool) () from /data/inkling/build_exp135/libxik.so
+#8  0x00005ceefc5ab8f0 in xeinkling::engine::Engine::forward () at src/engine.rs:63
+#9  0x00005ceefc5a3c5e in xeinkling::spec::generate_hybrid_pol () at src/spec.rs:578
+#10 0x00005ceefc5a2ad0 in xeinkling::spec::generate_hybrid_cb () at src/spec.rs:526
+#11 0x00005ceefc5a2a3b in xeinkling::spec::generate_hybrid () at src/spec.rs:388
+====
+Thread 3 (Thread 0x7229237ff6c0 (LWP 600566) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182518378964, a2=<optimized out>, a3=a3@entry=1, a4=a4@entry=125521014801600, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=-10922, futex_word=0x5cef38b5d1d4, expected=1, op=-10785, abstime=0x7229237fc4c0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38b5d1d4, expected=1, clockid=1, abstime=0x7229237fc4c0, private=-10922, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38b5d1d4, expected=expected@entry=1079, clockid=clockid@entry=1, abstime=abstime@entry=0x7229237fc4c0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3649 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:517
+#7  ___pthread_cond_clockwait64 (cond=<optimized out>, mutex=0x5cef38b5d1e0, clockid=1, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:505
+#8  0x0000722935b60435 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#9  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#10 0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 2 (Thread 0x7224960ee6c0 (LWP 600589) "xi-run"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x000072293c6a02cc in __internal_syscall_cancel (a1=a1@entry=102182520165204, a2=<optimized out>, a3=a3@entry=584080128, a4=a4@entry=0, a5=a5@entry=0, a6=a6@entry=4294967295, nr=202) at ./nptl/cancellation.c:49
+#2  0x000072293c6a06a7 in __futex_abstimed_wait_common64 (private=0, futex_word=0x5cef38d11354, expected=584080128, op=393, abstime=0x0, cancel=true) at ./nptl/futex-internal.c:57
+#3  __futex_abstimed_wait_common (futex_word=0x5cef38d11354, expected=584080128, clockid=0, abstime=0x0, private=0, cancel=true) at ./nptl/futex-internal.c:87
+#4  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x5cef38d11354, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#5  0x000072293c6a3087 in __pthread_cond_wait_common (cond=<optimized out>, mutex=0x5cef38d11308, clockid=0, abstime=0x0) at ./nptl/pthread_cond_wait.c:421
+#6  ___pthread_cond_wait (cond=<optimized out>, mutex=0x5cef38d11308) at ./nptl/pthread_cond_wait.c:453
+#7  0x0000722935ba1bc0 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#8  0x000072293c6a3dba in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:454
+#9  0x000072293c73758c in __GI___clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+Thread 1 (Thread 0x72293d45d0c0 (LWP 600547) "xi-run"):
+#0  0x000072293c71a9eb in __GI_sched_yield () at ../sysdeps/unix/syscall-template.S:120
+#1  0x0000722935b20a3c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x0000722935b20f1c in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#3  0x0000722935bd3134 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#4  0x0000722935bd7116 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#5  0x000072293563de87 in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#6  0x0000722935474dea in ?? () from /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000072293910cc98 in ur_command_list_manager::appendUSMMemcpy(bool, void*, void const*, unsigned long, wait_list_view&, ur_event_handle_t_*) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#8  0x000072293918df7c in v2::ur_queue_immediate_in_order_t::enqueueUSMMemcpy(bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#9  0x000072293915fe20 in ur::level_zero::urEnqueueUSMMemcpy(ur_queue_handle_t_*, bool, void*, void const*, unsigned long, unsigned int, ur_event_handle_t_* const*, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libur_adapter_level_zero_v2.so.0
+#10 0x000072293c3d4506 in urEnqueueUSMMemcpy () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+#11 0x000072293c29b835 in sycl::_V1::detail::MemoryManager::copy_usm(void const*, sycl::_V1::detail::queue_impl&, unsigned long, void*, std::vector<ur_event_handle_t_*, std::allocator<ur_event_handle_t_*> >, ur_event_handle_t_**) () from /opt/intel/oneapi/compiler/2026.2/lib/libsycl.so.9
+====

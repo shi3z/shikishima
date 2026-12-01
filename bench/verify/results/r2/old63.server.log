@@ -1,0 +1,11 @@
+DEVINFO process-visible GPUs: 1 (ONEAPI_DEVICE_SELECTOR=level_zero:0, ZE_AFFINITY_MASK=0, XIK_MGPU=-)
+DEVINFO   gpu[0] Intel(R) Arc(TM) Pro B60 Graphics deviceId=0xe211 pci=0000:03:00.0 uuid=868011e2000000000300000000000000 ze_device=0x571f5272db88   <== engine queue device
+DEVINFO engine: ze_device=0x571f5272db88 ze_context=0x571f588b9d08 (context devices=1) queue native=0x571f5dc98568 (immediate ze_command_list), in_order=1; target forward, verify, commit, DSpark ingest/draft all submit to this queue
+DEVINFO exit: SYCL queues created main=1 side=0, side-queue submissions=0
+xi-serve: listening on http://127.0.0.1:8080/v1 (model Inkling-2-Mini, hybrid speculative)
+xi-serve spec: {"accepted_tokens":187,"copy":{"accepted":160,"draft":220,"rounds":9},"draft_tokens":290,"dspark":{"accepted":27,"draft":70,"rounds":10},"plain_rounds":49,"scheduler":"old"}
+xi-serve spec: {"accepted_tokens":248,"copy":{"accepted":225,"draft":251,"rounds":10},"draft_tokens":286,"dspark":{"accepted":23,"draft":35,"rounds":5},"plain_rounds":3,"scheduler":"old"}
+xi-serve spec: {"accepted_tokens":190,"copy":{"accepted":169,"draft":235,"rounds":10},"draft_tokens":308,"dspark":{"accepted":21,"draft":73,"rounds":12},"plain_rounds":43,"scheduler":"old"}
+xi-serve spec: {"accepted_tokens":187,"copy":{"accepted":169,"draft":220,"rounds":9},"draft_tokens":282,"dspark":{"accepted":18,"draft":62,"rounds":10},"plain_rounds":49,"scheduler":"old"}
+xi-serve spec: {"accepted_tokens":187,"copy":{"accepted":163,"draft":220,"rounds":9},"draft_tokens":286,"dspark":{"accepted":24,"draft":66,"rounds":10},"plain_rounds":49,"scheduler":"old"}
+xi-serve spec: {"accepted_tokens":185,"copy":{"accepted":169,"draft":220,"rounds":9},"draft_tokens":275,"dspark":{"accepted":16,"draft":55,"rounds":9},"plain_rounds":52,"scheduler":"old"}

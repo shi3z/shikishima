@@ -1,0 +1,7 @@
+xi-serve: listening on http://127.0.0.1:8080/v1 (model Inkling-2-Mini, hybrid speculative)
+xi-serve spec: {"accepted_tokens":251,"copy":{"accepted":231,"draft":251,"rounds":10},"draft_tokens":286,"dspark":{"accepted":20,"draft":35,"rounds":5},"plain_rounds":3}
+xi-serve spec: {"accepted_tokens":187,"copy":{"accepted":160,"draft":220,"rounds":9},"draft_tokens":290,"dspark":{"accepted":27,"draft":70,"rounds":10},"plain_rounds":49}
+xi-serve spec: {"accepted_tokens":186,"copy":{"accepted":169,"draft":220,"rounds":9},"draft_tokens":282,"dspark":{"accepted":17,"draft":62,"rounds":10},"plain_rounds":50}
+xi-serve spec: {"accepted_tokens":247,"copy":{"accepted":231,"draft":251,"rounds":10},"draft_tokens":286,"dspark":{"accepted":16,"draft":35,"rounds":5},"plain_rounds":3}
+xi-serve spec: {"accepted_tokens":188,"copy":{"accepted":160,"draft":189,"rounds":8},"draft_tokens":262,"dspark":{"accepted":28,"draft":73,"rounds":11},"plain_rounds":48}
+xi-serve spec: {"accepted_tokens":191,"copy":{"accepted":165,"draft":245,"rounds":11},"draft_tokens":318,"dspark":{"accepted":26,"draft":73,"rounds":11},"plain_rounds":42}

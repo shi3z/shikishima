@@ -1,0 +1,39 @@
+18:49:02 serve orig_old
+18:49:23 serve orig_old done: 188.2027015601817
+18:49:23 serve old31
+18:49:45 serve old31 done: 187.4125785088838
+18:49:45 serve old63
+18:50:09 serve old63 done: 187.88655171281115
+18:50:09 serve new31
+18:50:30 serve new31 done: 228.746905461404
+18:50:30 serve new63
+18:50:51 serve new63 done: 243.50674905836246
+18:50:51 serve new63_nodiag
+18:51:12 serve new63_nodiag done: 244.52817434350212
+18:51:41 plain: decode-only median 99.06
+18:51:41 xirun x_old31
+18:52:03 xirun x_old31: decode-only median 198.04
+18:52:03 xirun x_old63
+18:52:25 xirun x_old63: decode-only median 199.19
+18:52:25 xirun x_new31
+18:52:45 xirun x_new31: decode-only median 231.64
+18:52:45 xirun x_new63
+18:53:05 xirun x_new63: decode-only median 249.22
+18:53:05 xirun x_new63_lib0
+18:53:25 xirun x_new63_lib0: decode-only median 249.17
+18:53:25 xirun x_new63_notrim
+18:53:46 xirun x_new63_notrim: decode-only median 241.30
+18:53:46 xirun x_new63_nomargin
+18:54:06 xirun x_new63_nomargin: decode-only median 249.42
+18:54:06 xirun x_new63_noctx
+18:54:27 xirun x_new63_noctx: decode-only median 231.42
+18:54:27 xirun x_new63_nodspark
+18:54:47 xirun x_new63_nodspark: decode-only median 253.79
+18:54:47 xirun x_old31_nodspark
+18:55:07 xirun x_old31_nodspark: decode-only median 217.83
+18:55:20 diag old31 done
+18:55:33 diag old63 done
+18:55:46 diag new31 done
+18:55:58 diag new63 done
+18:56:14 diag plain done
+18:56:14 ALLDONE

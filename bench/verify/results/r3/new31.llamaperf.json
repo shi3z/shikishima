@@ -1,0 +1,62 @@
+{
+  "format": "llamaperf-bench/1",
+  "version": "1.1.0",
+  "endpoint": "http://localhost:8080/v1",
+  "model": "Inkling-2-Mini",
+  "server": null,
+  "workload": "standard-1",
+  "promptWords": 450,
+  "maxTokens": 256,
+  "warmup": 1,
+  "runs": 5,
+  "results": [
+    {
+      "index": 1,
+      "promptTokens": 627,
+      "genTokens": 256,
+      "ttftMs": 713.4040360000004,
+      "promptTps": 878.8848511644806,
+      "genTps": 381.5307213930665
+    },
+    {
+      "index": 2,
+      "promptTokens": 627,
+      "genTokens": 256,
+      "ttftMs": 713.7112910000001,
+      "promptTps": 878.5064884170368,
+      "genTps": 226.56566067426257
+    },
+    {
+      "index": 3,
+      "promptTokens": 628,
+      "genTokens": 256,
+      "ttftMs": 713.5675039999996,
+      "promptTps": 880.0849204590464,
+      "genTps": 226.7014652408248
+    },
+    {
+      "index": 4,
+      "promptTokens": 627,
+      "genTokens": 256,
+      "ttftMs": 713.5328330000002,
+      "promptTps": 878.7262071232534,
+      "genTps": 228.7232353989831
+    },
+    {
+      "index": 5,
+      "promptTokens": 628,
+      "genTokens": 256,
+      "ttftMs": 714.812253,
+      "promptTps": 878.5523714294807,
+      "genTps": 225.33776812553307
+    }
+  ],
+  "failures": [],
+  "median": {
+    "ttftMs": 713.5675039999996,
+    "promptTps": 878.7262071232534,
+    "genTps": 226.7014652408248
+  },
+  "depthRuns": null,
+  "depths": []
+}

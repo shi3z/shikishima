@@ -455,3 +455,176 @@ guard (stricter thresholds while the request's speculative net gain is negative)
 short-match copies (`XI_SCHED_CLOW`): within noise. Lower initial DSpark estimate: within noise. Earlier draft-cost reduction by
 stopping the 7 sequential draft-head steps early: at most 0.8 ms of the 4.9 ms draft (the three drafter layers and the head GEMV
 dominate), not tried.
+
+## 29. Single-B60 verification of the 244.56 tok/s run, old vs new scheduler A/B, byte estimates
+
+Data, scripts and reproduction: `bench/verify/` (README there; report `bench/verify/results/report.md`). All runs: B60 at PCI
+0000:03:00.0 (UUID 868011e2-0000-0000-0300-000000000000), the second B60 (0000:08:00.0) hidden at the Level Zero driver level
+(`ZE_AFFINITY_MASK=0`) and in SYCL (`ONEAPI_DEVICE_SELECTOR=level_zero:0`), no `XIK_MGPU`. Measured values and estimates are marked.
+
+**One GPU (measured).**
+- `XIK_DEVINFO`: the process sees 1 Level Zero GPU (deviceId 0xe211, 0000:03:00.0). The engine has one context with 1 device and one
+  in-order queue (a Level Zero immediate command list). 1 SYCL queue is created, with 0 side queues and 0 side submissions.
+- Target forward, verify, commit, DSpark ingest and draft all go to that queue. There is one `xik_ctx`, the drafter lives inside it,
+  and the only other queues (`XIK_AWPF*` prefetch) are off.
+- procstat: every engine process opened only `/dev/dri/renderD128`. Its xe fdinfo shows `drm-pdev 0000:03:00.0`, 18.65 GB resident
+  VRAM, and the compute engine busy 92-95 % of the server's lifetime.
+- gpustat, both GPUs for the whole time: 0000:08:00.0 stayed at 40 MiB VRAM, 0.1 % GT busy (1 - C6 residency), 31 W and 0 MHz in
+  every run. 0000:03:00.0 ran at 92-96 % busy, 2400 MHz, 99-113 W mean.
+- CPU: 93-99 % of one core, 3 threads. In all 10 stack samples the main thread was waiting on the GPU: `sched_yield` inside a
+  blocking result `memcpy`, or `urEventWait` in `xik_draft`.
+- No model arithmetic runs on the host. The host does the scheduler decision (0.2 ms per request), the copy suffix match and
+  bookkeeping. So the CPU time is synchronization waiting, not offload.
+
+**llamaperf-bench 1.1.0 standard-1 (measured).** Values are the median of 5 requests (after 1 warm-up), for 3 independent server
+starts each; the last column is the median of those three.
+
+| configuration | medians | median |
+|---|---|---|
+| original binaries of the 187.71 run | 188.20 / 181.88 / 186.77 | 186.77 |
+| old scheduler, copy 31 | 187.41 / 191.47 / 192.73 | 191.47 |
+| old scheduler, copy 63 | 187.89 / 185.69 / 196.97 | 187.89 |
+| new scheduler, copy 31 | 228.75 / 226.70 / 228.69 | 228.69 |
+| new scheduler, copy 63 (the 244.56 configuration) | 243.51 / 247.17 / 244.47 | 244.47 |
+| same, library without diagnostic code, nothing enabled | 244.53 / 242.81 / 245.14 | 244.53 |
+
+With the second GPU hidden, the 244.56 figure reproduces (244.5, range of medians 242.8-247.2), and it does not depend on the
+diagnostics. The old scheduler varies more (181.9-197.0) because llamaperf adds a random nonce to each prompt, and the old controller's
+per-request speed is bimodal (about 182 or 317 tok/s per request).
+
+**A/B with the same kernels, prompt, length and GPU (measured).** xi-run on the fixed std prompt (the llamaperf standard-1 text), 256
+tokens, decode-only median of 5, one library (`build_exp135`) and one binary; only `XI_SCHED` and `XI_MAX_COPY` change. Every output
+is identical to plain.
+
+| configuration | tok/s |
+|---|---|
+| plain | 99.1 |
+| old, copy 31 | 198.0 |
+| old, copy 63 | 199.2 |
+| new, copy 31 | 231.6 |
+| new, copy 63 | 249.2 |
+
+Leave-one-out from new / 63:
+
+| variant | tok/s |
+|---|---|
+| no match-length context (one global copy survival curve) | 231.4 |
+| no confidence trimming | 241.3 |
+| no margin-gated probes | 249.4 |
+| no DSpark at all | 253.8 |
+| old scheduler without DSpark | 217.8 |
+
+Library without diagnostic code: 249.2.
+
+Last request of each run (the 6 runs of the fixed prompt produce the same tokens):
+
+| | old / 31 | new / 63 |
+|---|---|---|
+| plain rounds | 50 | 53 |
+| copy rounds | 8 | 5 |
+| DSpark rounds | 10 | 4 |
+| verify passes (T > 1) | 18 | 9 |
+| rejections (accepted < K) | 11 | 4 |
+| candidate tokens verified | 251 | 207 |
+| accepted copy tokens | 169 | 190 |
+| accepted DSpark tokens | 18 | 3 |
+| mean accepted run per verify | 10.4 | 21.4 |
+| target passes | 68 | 62 |
+| drafts | 10 | 4 |
+| round time (host wall incl. sync) | 1291.5 ms | 1026.2 ms |
+
+GPU compute-engine busy time of the whole process (fdinfo, 6 prefills + 6 decodes, measured): 14.44 s → 12.90 s. The difference,
+1.54 s over 6 runs, is 257 ms per run, which matches the 265 ms decode-time difference.
+
+All 15 llamaperf requests per configuration (xi-serve counters):
+
+| | old / 31 | new / 63 |
+|---|---|---|
+| proposed tokens | 277 | 212 |
+| accepted | 199 | 197 |
+| accepted / proposed | 0.72 | 0.93 |
+| DSpark rounds | 9.0 | 3.7 |
+| accepted DSpark tokens | 20.7 | 3.6 |
+
+**Why it is faster (measured, time per 255 committed tokens of the fixed prompt).** Time saved against plain decoding (10.3 ms per
+plain step), by round kind:
+
+| round kind | old / 31 | new / 63 |
+|---|---|---|
+| copy | 8 rounds commit 177 tokens in 462.4 ms (2.61 ms/token): +1354 ms | 5 rounds commit 195 tokens in 389.7 ms (2.00 ms/token): +1619 ms |
+| DSpark | 10 rounds commit 28 tokens in 315.9 ms (11.3 ms/token, slower than a plain step): −28.5 ms | 4 rounds, 7 tokens: −18.4 ms |
+| plain | 50 tokens | 53 tokens |
+
+The 265 ms gain therefore comes from two changes:
+- **About 225 ms: DSpark rounds that cost more than plain steps stopped.** DSpark time fell 315.9 → 90.5 ms. The 21 tokens they used to
+  produce now come from copy and plain steps.
+- **About 73 ms: copy rounds got cheaper per token.** Copy time fell 462.4 → 389.7 ms while copy produced 18 more tokens. The new
+  scheduler sizes each copy from the survival curve of its suffix-match length. It makes fewer, longer copies (3 runs of 33-63
+  tokens instead of 4 runs of at most 31) and has fewer copy rejections.
+- Partly offsetting this, 3 more plain steps cost 33 ms.
+
+Shapley decomposition of the log speed-up over two factors, scheduler (old → new) and copy cap (31 → 63):
+
+| measurement | speed-up | scheduler | copy cap |
+|---|---|---|---|
+| xi-run, fixed prompt | +25.8 % | 82.8 % | 17.2 % |
+| llamaperf, medians of medians | +27.7 % | 90.2 % | 9.8 % |
+
+- The longer cap helps only together with the new scheduler: under the old scheduler it changes nothing (198.0 → 199.2).
+- Within the new scheduler (leave-one-out, log share of the new / 63 speed):
+
+  | component | log share |
+  |---|---|
+  | match-length context for copy | 0.074 |
+  | confidence trimming | 0.032 |
+  | margin-gated probes | ~0 |
+  | DSpark itself on this prompt | −0.018 (copy-only is 1.8 % faster on std) |
+
+- The old controller lost 9.5 % on std to DSpark rounds (217.8 without DSpark vs 198.0).
+
+How 187.71 → 244.56 (+30.3 %) splits, measured on the same GPU on one day:
+- The exact original binaries now give 186.77. The original binaries vs the old scheduler in this build: +2.5 %, within the old
+  scheduler's request-to-request spread (medians 181.9-197.0). So the kernels and build contribute nothing measurable.
+- The reproduced change is 186.77 → 244.47 = +30.9 %. Of the old → new step (+27.7 %), the scheduler accounts for 90 % and the copy cap
+  for 10 %.
+
+**XIK_BYTES_EST (an estimate, not a hardware counter).** Hardware DRAM counters (OA / PMU) need perf privileges that this host does not
+grant (`perf_event_paranoid=4`, `observation_paranoid=1`), and they were not changed. The estimate counts each byte once per pass
+and ignores L2 reuse:
+- distinct experts per MoE call × that layer's stored per-expert bytes (3.23 MB for INT3 layers, 8.21 MB for MXFP8 layers);
+- the layer's other weights, after AW4 / FP8 repacking (attention 372 MB of 409 MB dense in total);
+- the K/V rows read;
+- the LM head (260.5 MB) once per pass;
+- the drafter (739 MB) per draft, and its K/V projections per ingest.
+
+Estimated MB per committed token, std prompt:
+
+| | plain | old / 31 | new / 63 |
+|---|---|---|---|
+| expert weights | 1401 | 754 | 513 |
+| attention weights | 751 | 200 | 183 |
+| other dense | 94 | 25 | 23 |
+| K/V | 222 | 64 | 60 |
+| LM head | 261 | 70 | 63 |
+| DSpark | 0 | 34 | 12 |
+| **total** | **2729** | **1146** | **854** |
+
+Of those totals:
+- expert bytes needed only by rejected verify rows: old 108.5, new 18.1 MB per token;
+- drafts with nothing accepted: old 11.6, new 5.8 MB per token.
+
+Executions per 256 tokens:
+
+| | old | new | plain |
+|---|---|---|---|
+| target passes | 68 | 62 | 255 |
+| rows | 326 | 269 | 255 |
+| drafts | 11 | 4 | 0 |
+| ingest calls | 15 | 7 | 0 |
+| distinct experts per MoE call | 16.2 | 12.05 | 8 |
+
+These estimates are consistent with the measured +25.8 %:
+- The estimated bytes per token fall 25.5 %.
+- Bytes per token × measured speed gives 2729 MB × 99.1 = 270 GB/s for plain, 1146 × 198.0 = 227 GB/s for old and 854 × 249.2 =
+  213 GB/s for new, against the B60's 456 GB/s.
+- These products are derived from the estimate. They are not measured bandwidth.

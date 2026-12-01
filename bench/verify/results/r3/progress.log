@@ -1,0 +1,13 @@
+18:56:23 serve orig_old
+18:56:44 serve orig_old done: 181.88214584592765
+18:56:44 serve old31
+18:57:08 serve old31 done: 191.465148765406
+18:57:08 serve old63
+18:57:31 serve old63 done: 185.68716555761716
+18:57:31 serve new31
+18:57:53 serve new31 done: 226.7014652408248
+18:57:53 serve new63
+18:58:15 serve new63 done: 247.16912955276408
+18:58:15 serve new63_nodiag
+18:58:36 serve new63_nodiag done: 242.8136718098533
+18:58:36 ALLDONE

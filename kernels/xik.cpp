@@ -22,6 +22,8 @@
 #include <cstring>
 #include <chrono>
 #include <array>
+#include <atomic>
+#include <variant>
 #include <map>
 #include <memory>
 #include <string>
@@ -44,7 +46,12 @@ static std::vector<sycl::device> &mg_devs() {
   return d;
 }
 static sycl::context &mg_ctx() { static sycl::context c(mg_devs()); return c; }
+// XIK_DEVINFO=1: count every SYCL queue the library creates (main QW queues and the XIK_AWPF side queues) and every submission to a
+// side queue; reported with the device / context / queue native handles by devinfo_report() (after finalize and at exit).
+static std::atomic<int> g_nq_main{0}, g_nq_side{0};
+static std::atomic<long> g_nsub_side{0};
 static sycl::queue qw_make() {
+  g_nq_main++;
   sycl::property_list pl = getenv("XIK_PROFILE") ? sycl::property_list{sycl::property::queue::in_order{}, sycl::property::queue::enable_profiling{}} : sycl::property_list{sycl::property::queue::in_order{}};
   if (!mgpu_on()) return sycl::queue{sycl::gpu_selector_v, pl};
   if (mg_devs().size() < 2) throw std::runtime_error("XIK_MGPU=1 needs two Level Zero GPUs (ONEAPI_DEVICE_SELECTOR=level_zero:*)");
@@ -5643,7 +5650,8 @@ static void w4_prefetch_layer(xik_ctx *c, int layer, bool side) {
   if (cap && g_ablk_built && g_ablk[layer].base) {
     const uint8_t *b = g_ablk[layer].base; const size_t n = std::min(cap, g_ablk[layer].bytes); const uint32_t n256 = (uint32_t)((n + 255) / 256), pt = pthr;
     thread_local sycl::queue *q2b = nullptr;
-    if (side && !q2b) q2b = new sycl::queue(c->q.q.get_context(), c->q.q.get_device(), sycl::property_list{sycl::property::queue::in_order{}});
+    if (side && !q2b) { q2b = new sycl::queue(c->q.q.get_context(), c->q.q.get_device(), sycl::property_list{sycl::property::queue::in_order{}}); g_nq_side++; }
+    if (side) g_nsub_side++;
     auto body2 = [=](id<1> id) SYCL_ESIMD_KERNEL {
       using namespace es;
       for (uint32_t u = id[0]; u < n256; u += pt)
@@ -5666,7 +5674,8 @@ static void w4_prefetch_layer(xik_ctx *c, int layer, bool side) {
   if (!a.total) return;
   const uint32_t nthr = 4096;
   thread_local sycl::queue *q2 = nullptr;
-  if (side && !q2) q2 = new sycl::queue(c->q.q.get_context(), c->q.q.get_device(), sycl::property_list{sycl::property::queue::in_order{}});
+  if (side && !q2) { q2 = new sycl::queue(c->q.q.get_context(), c->q.q.get_device(), sycl::property_list{sycl::property::queue::in_order{}}); g_nq_side++; }
+  if (side) g_nsub_side++;
   auto body = [=](id<1> id) SYCL_ESIMD_KERNEL {
     using namespace es;
     for (uint32_t u = id[0]; u < a.total; u += nthr) {
@@ -5717,6 +5726,81 @@ static int xik_upload_impl(xik_ctx *c, const char *name, int dtype, const void *
   }
 }
 
+// XIK_BYTES_EST=<first position>: diagnostic estimate of the bytes the decode phase must read from device memory (positions >= the given one,
+// i.e. after the prompt). Host sync per MoE call: timings of such a run are not valid. Per MoE call: distinct experts x per-expert bytes of
+// the layer (stored container sizes) + the layer's other weights (AW4 / FP8 repacked sizes) + the K / V rows the attention reads
+// (window-limited for local layers); per forward / verify the output head once; per draft the drafter weights (mtp.* + folded head);
+// per ingested row group the drafter's K / V context projections. Each byte counted once per pass (no L2 reuse across passes,
+// none within): an estimate, not a hardware counter. Printed (and cleared) at every xik_reset and at exit.
+struct BytesEst { double exp = 0, dense = 0, attn = 0, kv = 0, head = 0, draft = 0, ingest = 0; long moe = 0, dist = 0, passes = 0, rows = 0, drafts = 0, ingests = 0; };
+static BytesEst g_be;
+static double g_eb[NLAYER], g_db[NLAYER], g_ab[NLAYER], g_headb = 0, g_mtpb = 0, g_ingb = 0; static bool g_be_sized = false;
+static long be_min() { static const long v = getenv("XIK_BYTES_EST") ? atol(getenv("XIK_BYTES_EST")) : -1; return v; }
+static void be_size(xik_ctx *c) {
+  if (g_be_sized) return; g_be_sized = true;
+  for (auto &kv : c->tensors) {
+    const std::string &n = kv.first; double b = (double)kv.second.bytes;
+    auto a = g_w4alt.find(kv.second.p); if (a != g_w4alt.end()) b = (double)(a->second.wb + a->second.sb);
+    if (n.rfind("mtp.", 0) == 0) { g_mtpb += b; continue; }
+    if (n == "model.llm.unembed.weight") { g_headb += b; continue; }
+    if (n.rfind("model.llm.layers.", 0) != 0) continue;
+    int l = atoi(n.c_str() + 17); if (l < 0 || l >= NLAYER) continue;
+    if (n.find("mlp.experts.") != std::string::npos) g_eb[l] += b / NE; else g_db[l] += b;
+    if (n.find(".attn.") != std::string::npos || n.find(".self_attn.") != std::string::npos) g_ab[l] += b;  // attention projections (part of dense)
+  }
+  if (c->head_w4) g_headb += (double)VOCAB * D / 2 + (double)VOCAB * (D / 32) * 2;
+  if (c->foldW) g_mtpb += (double)VOCAB * 256 /* DRANK */ * 2 + (double)VOCAB * 2;
+  g_ingb = 2.0 * KVD * D * 2;  // per drafter layer and ingest call: kpc / vpc (bf16)
+  double e = 0, d = 0, at = 0; for (int l = 0; l < NLAYER; l++) { e += g_eb[l]; d += g_db[l]; at += g_ab[l]; }
+  fprintf(stderr, "BYTES_EST sizes: per-expert bytes layer0 %.0f layer23 %.0f, dense weights (all 24 layers) %.1f MB (attention %.1f MB), head %.1f MB, drafter %.1f MB\n", g_eb[0], g_eb[23], d / 1e6, at / 1e6, g_headb / 1e6, g_mtpb / 1e6);
+}
+// XIK_BYTES_EST_LOG=<file>: one line per decode event: "P <pos> <T> <fixed bytes> <cum_1> .. <cum_T>" for a target pass (fixed =
+// dense + head + K/V, cum_t = expert bytes of the distinct experts used by rows 1..t, summed over the pass's MoE calls), "D <bytes>" per
+// draft, "I <bytes>" per ingest call. With the round log's committed count n, rows n+1..T of a pass are the rejected part.
+static std::vector<double> g_pcum; static double g_pfix = 0; static long g_ppos = -1; static FILE *g_plog = nullptr;
+static FILE *be_log() { static bool tried = false; if (!tried) { tried = true; if (getenv("XIK_BYTES_EST_LOG")) g_plog = fopen(getenv("XIK_BYTES_EST_LOG"), "w"); } return g_plog; }
+static void be_flush() {
+  if (!be_log() || g_ppos < 0) return;
+  fprintf(g_plog, "P %ld %zu %.0f", g_ppos, g_pcum.size(), g_pfix); for (double v : g_pcum) fprintf(g_plog, " %.0f", v); fprintf(g_plog, "\n");
+  g_ppos = -1; fflush(g_plog);
+}
+static void be_print() {
+  be_flush();
+  if (be_min() < 0 || !g_be.passes) return;
+  BytesEst &b = g_be; double tot = b.exp + b.dense + b.kv + b.head + b.draft + b.ingest;
+  fprintf(stderr, "BYTES_EST decode: target passes %ld (rows %ld), MoE calls %ld (distinct experts/call %.2f), drafts %ld, ingest calls %ld | GB: experts %.3f dense %.3f (attention %.3f) kv %.3f head %.3f drafter %.3f ingest %.3f total %.3f\n",
+          b.passes, b.rows, b.moe, b.moe ? (double)b.dist / b.moe : 0.0, b.drafts, b.ingests, b.exp / 1e9, b.dense / 1e9, b.attn / 1e9, b.kv / 1e9, b.head / 1e9, b.draft / 1e9, b.ingest / 1e9, tot / 1e9);
+  g_be = BytesEst{};
+}
+static void devinfo_exit() {
+  be_print();
+  fprintf(stderr, "DEVINFO exit: SYCL queues created main=%d side=%d, side-queue submissions=%ld\n", g_nq_main.load(), g_nq_side.load(), g_nsub_side.load());
+}
+static void devinfo_report(xik_ctx *c) {
+  if (be_min() >= 0) { static bool r2 = false; if (!r2) { r2 = true; std::atexit(be_print); } }
+  static const bool on = getenv("XIK_DEVINFO") && atoi(getenv("XIK_DEVINFO")) != 0;
+  if (!on) return;
+  sycl::device dev = c->q.q.get_device(); sycl::context ctx = c->q.q.get_context();
+  auto all = sycl::device::get_devices(sycl::info::device_type::gpu);
+  fprintf(stderr, "DEVINFO process-visible GPUs: %zu (ONEAPI_DEVICE_SELECTOR=%s, ZE_AFFINITY_MASK=%s, XIK_MGPU=%s)\n", all.size(),
+          getenv("ONEAPI_DEVICE_SELECTOR") ? getenv("ONEAPI_DEVICE_SELECTOR") : "-", getenv("ZE_AFFINITY_MASK") ? getenv("ZE_AFFINITY_MASK") : "-", getenv("XIK_MGPU") ? getenv("XIK_MGPU") : "-");
+  for (size_t i = 0; i < all.size(); i++) {
+    auto z = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(all[i]);
+    ze_device_properties_t dp = {ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES}; zeDeviceGetProperties(z, &dp);
+    ze_pci_ext_properties_t pp = {ZE_STRUCTURE_TYPE_PCI_EXT_PROPERTIES}; zeDevicePciGetPropertiesExt(z, &pp);
+    char u[64]; int o = 0; for (int k = 0; k < ZE_MAX_DEVICE_UUID_SIZE; k++) o += snprintf(u + o, sizeof u - o, "%02x", dp.uuid.id[k]);
+    fprintf(stderr, "DEVINFO   gpu[%zu] %s deviceId=0x%04x pci=%04x:%02x:%02x.%x uuid=%s ze_device=%p%s\n", i, dp.name, dp.deviceId, pp.address.domain, pp.address.bus,
+            pp.address.device, pp.address.function, u, (void *)z, all[i] == dev ? "   <== engine queue device" : "");
+  }
+  auto zd = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(dev);
+  auto zc = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(ctx);
+  auto qn = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(c->q.q);
+  void *qh = std::holds_alternative<ze_command_queue_handle_t>(qn) ? (void *)std::get<ze_command_queue_handle_t>(qn) : (void *)std::get<ze_command_list_handle_t>(qn);
+  fprintf(stderr, "DEVINFO engine: ze_device=%p ze_context=%p (context devices=%zu) queue native=%p (%s), in_order=%d; target forward, verify, commit, DSpark ingest/draft all submit to this queue\n",
+          (void *)zd, (void *)zc, ctx.get_devices().size(), qh, std::holds_alternative<ze_command_queue_handle_t>(qn) ? "ze_command_queue" : "immediate ze_command_list", (int)c->q.q.is_in_order());
+  devinfo_exit();
+  static bool reg = false; if (!reg) { reg = true; std::atexit(devinfo_exit); }
+}
 static int xik_finalize_impl(xik_ctx *c) {
   try {
     const bool dense_fp8 = getenv("XIK_DENSE_FP8") != nullptr, head_fp8 = getenv("XIK_HEAD_FP8") != nullptr;
@@ -6088,6 +6172,7 @@ static int xik_finalize_impl(xik_ctx *c) {
       c->unembed = tp16(c, "model.llm.unembed.weight");
     }
     c->q.wait();
+    devinfo_report(c);
     return 0;
   } catch (std::exception &e) {
     g_err = e.what();
@@ -6096,6 +6181,8 @@ static int xik_finalize_impl(xik_ctx *c) {
 }
 
 static void xik_reset_impl(xik_ctx *c) {
+  be_print();
+  if (be_log()) { fprintf(g_plog, "R\n"); fflush(g_plog); }
   c->pos = 0;
   c->dpos = 0;
   c->cap_pos = c->ing_pos = 0;
@@ -7557,6 +7644,19 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
   }
   phase(c, P_MOE_ROUTE);
   {
+    if (be_min() >= 0 && pos0 >= be_min()) {  // XIK_BYTES_EST (diagnostic, host sync)
+      be_size(c);
+      std::vector<int32_t> r((size_t)T * TOPK); c->q.wait(); c->q.memcpy(r.data(), c->ridx, r.size() * 4).wait();
+      bool u[NE] = {false}; int dist = 0; for (int v : r) if (v >= 0 && v < NE && !u[v]) { u[v] = true; dist++; }
+      const double kvrow = (double)KVD * ((c->kbf16 ? 2 : 4) + 4);
+      const long seen = is_local(layer) ? std::min<long>(pos0 + T, WIN) : (long)pos0 + T;
+      g_be.exp += dist * g_eb[layer]; g_be.dense += g_db[layer]; g_be.attn += g_ab[layer]; g_be.kv += seen * kvrow; g_be.moe++; g_be.dist += dist;
+      if (g_ppos >= 0 && (int)g_pcum.size() == T) {
+        bool w[NE] = {false}; int dd = 0;
+        for (int t = 0; t < T; t++) { for (int k = 0; k < TOPK; k++) { int v = r[t * TOPK + k]; if (v >= 0 && v < NE && !w[v]) { w[v] = true; dd++; } } g_pcum[t] += dd * g_eb[layer]; }
+        g_pfix += g_db[layer] + seen * kvrow;
+      }
+    }
     static const bool droute = getenv("XIK_DIAG_ROUTE") != nullptr;  // diagnostic only: host copy of the chosen experts of every token (host sync per layer)
     if (droute) {
       std::vector<int32_t> r((size_t)T * TOPK); c->q.wait(); c->q.memcpy(r.data(), c->ridx, r.size() * 4).wait();
@@ -7767,6 +7867,10 @@ static void enqueue_body(xik_ctx *c, int T, int rows, bool out_argmax, int pos0)
 }
 
 static int do_forward(xik_ctx *c, const int32_t *ids, int T, float *logits_last, int32_t *out_argmax, bool defer) {
+  if (be_min() >= 0 && c->pos >= be_min()) {  // XIK_BYTES_EST
+    be_size(c); g_be.passes++; g_be.rows += T; if (logits_last || out_argmax) g_be.head += g_headb;
+    be_flush(); g_ppos = c->pos; g_pcum.assign(T, 0.0); g_pfix = (logits_last || out_argmax) ? g_headb : 0;
+  }
   try {
     c->defer = defer;
     g_mode = defer ? XMode::Verify : (T == 1 ? XMode::Decode : XMode::Prefill);
@@ -7862,6 +7966,7 @@ static int xik_commit_impl(xik_ctx *c, int n) {
 // Feed the next pending hidden-state rows (in order) into the drafter's context. Rows are kept in a ring, so plain
 // target steps can run without touching the drafter and the backlog is ingested in one batch before drafting.
 static void ingest_chunk(xik_ctx *c, int start, int n) {
+  if (be_min() >= 0 && c->pos >= be_min()) { be_size(c); g_be.ingests++; g_be.ingest += DNL * g_ingb; be_flush(); if (be_log()) fprintf(g_plog, "I %.0f\n", DNL * g_ingb); }  // XIK_BYTES_EST
   const float *cap = c->cap + (size_t)start * 4 * D;
   for (int i = 0; i < DNL; i++) {
     auto &d = c->dl[i];
@@ -7902,6 +8007,7 @@ static int xik_draft_impl(xik_ctx *c, int32_t anchor, int32_t *out7, float *conf
   try {
     if (!c->has_dr) throw std::runtime_error("no drafter loaded");
     const int R = DB;
+    if (be_min() >= 0 && c->pos >= be_min()) { be_size(c); g_be.drafts++; g_be.draft += g_mtpb; be_flush(); if (be_log()) fprintf(g_plog, "D %.0f\n", g_mtpb); }  // XIK_BYTES_EST
     c->q.memcpy(c->ids_d, &anchor, 4);
     c->q.memcpy(c->dtok + DCNT, &anchor, 4);
     {
