@@ -735,3 +735,20 @@ the L2 effect cannot be quantified without a counter. A ratio that can be checke
 ### Not done / next
 Markov-logit candidate pruning (about -1 ms per draft), vectorised SLM reads in the attention PV loop (the PV phase is 65 % of the attention kernel), a lower-latency
 controller for T >= 16 (12-13 % of the pass), and a Lagrangian copy objective (maximise tokens - lambda x time with lambda the long-run speed instead of the per-round ratio).
+
+## 31. Attention PV: vector SLM loads of the softmax weights (single B60)
+
+Change (kernels/xik.cpp `k_attn_pm`): the softmax weights of the TB=4 tokens of a work-group are stored interleaved, `lg[(key - key0) * TB + token]`, so
+the PV loop reads the four weights of one key with one `vec<float,4>` SLM load instead of four scalar loads (they were 4 SLM loads per 4 FMA per key). The
+per-(token, head) arithmetic and summation order are unchanged (same key order, same partials), so results are bit-identical.
+
+Measured (GPU timeline, one B60; sum of kernel durations of one verify pass, `bench/verify/phase2/data/tl_build_exp14[45].txt`):
+T=8 24.5 -> 23.2 ms, T=64 100.7 -> 94.2 ms (-6.5 %), T=256 348.6 -> 319.2 ms (-8.4 %). k_attn_pm at T=64: 12.5 ms (13 % of the pass).
+Exactness (xi-diverge, sections 2/3/5, std and code, copy cap 255): all verify rows, K/V/conv state and routing identical; hybrid output == plain.
+End to end (13 prompts, xi-run decode-only median, `bench/verify/phase2/e2e_table.md`): std 260.8 -> 267.5, code 164.1 -> 165.2, code_v1 184.3 -> 190.7,
+geo-mean 172.1 -> 173.9 tok/s; plain unchanged (106.8); token identity with plain on all 13 prompts.
+
+Not done in this step (honest status): the 300 / 200 / 130 targets are NOT reached. The ISA audit script still does not take the GRF mode from kernel
+metadata (it compiles the kernels stand-alone, so `grf_size` properties are lost); the DPAS-only micro-benchmark, controller rewrite, Markov-logit
+fusion and plain-decode kernel fusion were not started. Largest remaining shares of a T=64 pass: moe_p3_t 34.5 %, w4z_r 15.2 %, k_ctl_fusedT 13.1 %,
+k_attn_pm 13.3 %.

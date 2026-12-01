@@ -1,0 +1,16 @@
+[1] plain T=1 run twice: tokens identical true | all top-1/top-2 logits bit-identical true
+    plain margins (top1 - top2, softcapped logits): n 299 mean 9.36307 p50 11.70297 p99 18.93720 max 19.41369
+    rows with margin <= 0.01: 1
+    rows with margin <= 0.03: 5
+    rows with margin <= 0.1: 9
+    rows with margin <= 0.3: 21
+[2] one T=k verify pass from the identical state reached by T=1 steps (rows vs the T=1 rows at the same positions)
+    T= 2: |d top1| row 0 (same input state): n 8 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 8) | rows 1.. : n 8 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 3: |d top1| row 0 (same input state): n 8 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 8) | rows 1.. : n 16 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 5: |d top1| row 0 (same input state): n 8 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 8) | rows 1.. : n 32 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T= 8: |d top1| row 0 (same input state): n 8 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 8) | rows 1.. : n 56 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T=16: |d top1| row 0 (same input state): n 7 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 7) | rows 1.. : n 105 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T=32: |d top1| row 0 (same input state): n 7 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 7) | rows 1.. : n 217 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T=64: |d top1| row 0 (same input state): n 6 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 6) | rows 1.. : n 378 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T=128: |d top1| row 0 (same input state): n 5 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 5) | rows 1.. : n 635 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true
+    T=256: |d top1| row 0 (same input state): n 1 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 (bit-identical rows 1) | rows 1.. : n 255 mean 0.00000 p50 0.00000 p99 0.00000 max 0.00000 | argmax flips 0 | T=k pass bit-reproducible true

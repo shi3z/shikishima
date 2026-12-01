@@ -1,0 +1,4 @@
+load 14.9s
+T=8: 946 kernels, sum of kernel durations 23.193 ms, GPU span 25.922 ms
+T=64: 1385 kernels, sum of kernel durations 94.247 ms, GPU span 95.900 ms
+T=256: 3136 kernels, sum of kernel durations 319.240 ms, GPU span 321.332 ms

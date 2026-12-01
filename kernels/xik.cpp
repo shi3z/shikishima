@@ -3690,7 +3690,7 @@ void k_attn_pm(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int po
   const int nblk = (T + TB - 1) / TB;
   static const int abl_s = getenv("XIK_ATTN_PM_ABL") ? atoi(getenv("XIK_ATTN_PM_ABL")) : 0; const int abl = abl_s;  // timing ablation (result invalid): 1 no QK chain, 2 no bias, 4 no PV, 8 no softmax
   c->q.submit([&](handler &h) {
-    local_accessor<float, 1> lg(range<1>((size_t)TB * nkmax), h);
+    local_accessor<float, 1> lg(range<1>((size_t)TB * (nkmax + TB)), h);  // interleaved: lg[(kp - kp_lo) * TB + tt]
     local_accessor<float, 1> qs(range<1>(TB * HD), h);
     local_accessor<float, 1> rvs(range<1>(TB * DREL), h);
     local_accessor<float, 1> red(range<1>(WGS), h);
@@ -3748,7 +3748,7 @@ void k_attn_pm(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int po
             if (dist < EXT && !(abl & 2))
               for (int e = 0; e < DREL; e++) bias += rvs[tt * DREL + e] * bf2f(rp[(size_t)e * EXT + dist]);
             float l = s[tt] * scale + bias - sk[tt];
-            lg[tt * nkmax + (kp - lo[tt])] = l;
+            lg[(kp - kp_lo) * TB + tt] = l;
             mx[tt] = sycl::fmax(mx[tt], l);
           }
         }
@@ -3763,8 +3763,8 @@ void k_attn_pm(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int po
           mx[tt] = m;
           float dn = 0.f;
           for (int j = tid; j < nk[tt]; j += WGS) {
-            float e = sycl::exp(lg[tt * nkmax + j] - m);
-            lg[tt * nkmax + j] = e;
+            float e = sycl::exp(lg[(lo[tt] + j - kp_lo) * TB + tt] - m);
+            lg[(lo[tt] + j - kp_lo) * TB + tt] = e;
             dn += e;
           }
           den[tt] = reduce_over_group(g, dn, plus<float>()) + sycl::exp(-m);
@@ -3796,23 +3796,33 @@ void k_attn_pm(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int po
         const float v1 = vc[(local ? (size_t)(kp % RING) : (size_t)kp) * KVD + kvh * HD + d];
 #pragma unroll
         for (int tt = 0; tt < TB; tt++)
-          if (kp >= ks[tt] && kp < ke[tt]) o[tt] += lg[tt * nkmax + (kp - lo[tt])] * v1;
+          if (kp >= ks[tt] && kp < ke[tt]) o[tt] += lg[(kp - kp_lo) * TB + tt] * v1;
       }
       for (; kp + 8 <= ki1 && kp >= ki0; kp += 8) {
         float vv[8];
 #pragma unroll
         for (int u = 0; u < 8; u++) vv[u] = vc[(local ? (size_t)((kp + u) % RING) : (size_t)(kp + u)) * KVD + kvh * HD + d];
 #pragma unroll
-        for (int u = 0; u < 8; u++)
+        for (int u = 0; u < 8; u++) {
+          float w[TB];  // the TB weights of one key are adjacent: vector SLM loads
 #pragma unroll
-          for (int tt = 0; tt < TB; tt++)
-            if (tt < ntb) o[tt] += lg[tt * nkmax + (kp + u - lo[tt])] * vv[u];
+          for (int g4 = 0; g4 < TB; g4 += 4) {
+            if constexpr (TB >= 4) {
+              const vec<float, 4> w4 = *reinterpret_cast<const vec<float, 4> *>(&lg[(kp + u - kp_lo) * TB + g4]);
+              w[g4] = w4[0]; w[g4 + 1] = w4[1]; w[g4 + 2] = w4[2]; w[g4 + 3] = w4[3];
+            } else {
+              for (int tt = 0; tt < TB; tt++) w[tt] = lg[(kp + u - kp_lo) * TB + tt];
+            }
+          }
+#pragma unroll
+          for (int tt = 0; tt < TB; tt++) o[tt] += w[tt] * vv[u];
+        }
       }
       for (; kp < ku1; kp++) {
         const float v1 = vc[(local ? (size_t)(kp % RING) : (size_t)kp) * KVD + kvh * HD + d];
 #pragma unroll
         for (int tt = 0; tt < TB; tt++)
-          if (kp >= ks[tt] && kp < ke[tt]) o[tt] += lg[tt * nkmax + (kp - lo[tt])] * v1;
+          if (kp >= ks[tt] && kp < ke[tt]) o[tt] += lg[(kp - kp_lo) * TB + tt] * v1;
       }
       // ---- combine the NSPL partials per token (same order) and write
 #pragma unroll
