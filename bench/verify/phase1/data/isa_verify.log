@@ -1,0 +1,110 @@
+moe_p3_t1<9, 8, 256> | lines 971 | calls 1 | send 127 | spill.ss 67 | dpas 72 | grf 128
+moe_p3_t1<9, 6, 256> | lines 834 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 6, 128> | lines 834 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 4, 256> | lines 839 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 4, 128> | lines 839 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 3, 256> | lines 833 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 3, 128> | lines 833 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 2, 256> | lines 828 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 2, 128> | lines 828 | calls 1 | send 60 | spill.ss 0 | dpas 72 | grf 128
+moe_p3_t1<9, 1, 128> | lines 467 | calls 1 | send 24 | spill.ss 0 | dpas 8 | grf 128
+moe_p3_t1<18, 8, 256> | lines 1817 | calls 1 | send 258 | spill.ss 144 | dpas 144 | grf 128
+moe_p3_t1<18, 6, 256> | lines 1662 | calls 1 | send 153 | spill.ss 39 | dpas 144 | grf 128
+moe_p3_t1<18, 6, 128> | lines 1662 | calls 1 | send 153 | spill.ss 39 | dpas 144 | grf 128
+moe_p3_t1<18, 4, 256> | lines 1557 | calls 1 | send 114 | spill.ss 0 | dpas 144 | grf 128
+moe_p3_t1<18, 4, 128> | lines 1557 | calls 1 | send 114 | spill.ss 0 | dpas 144 | grf 128
+moe_p3_t1<18, 3, 256> | lines 1535 | calls 1 | send 114 | spill.ss 0 | dpas 144 | grf 128
+moe_p3_t1<18, 3, 128> | lines 1535 | calls 1 | send 114 | spill.ss 0 | dpas 144 | grf 128
+moe_p3_t1<18, 2, 256> | lines 1522 | calls 1 | send 114 | spill.ss 0 | dpas 144 | grf 128
+moe_p3_t1<18, 2, 128> | lines 1522 | calls 1 | send 114 | spill.ss 0 | dpas 144 | grf 128
+moe_p3_t1<18, 1, 128> | lines 369 | calls 1 | send 30 | spill.ss 0 | dpas 8 | grf 128
+moe_p3_t<8, 2> | lines 2378 | calls 1 | send 112 | spill.ss 0 | dpas 32 | grf 128
+moe_p3_t<4, 4> | lines 2488 | calls 1 | send 112 | spill.ss 0 | dpas 64 | grf 128
+moe_p3_t<4, 2> | lines 1395 | calls 1 | send 64 | spill.ss 0 | dpas 32 | grf 128
+moe_p3_t<4, 1> | lines 846 | calls 1 | send 40 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t<2, 4> | lines 1488 | calls 1 | send 64 | spill.ss 0 | dpas 64 | grf 128
+moe_p3_t<1, 1> | lines 422 | calls 1 | send 22 | spill.ss 0 | dpas 16 | grf 128
+w4z_rRp<8, 4> | lines 1828 | calls 0 | send 193 | spill.ss 0 | dpas 16 | grf 128
+w4z_rRp<8, 3> | lines 1610 | calls 0 | send 158 | spill.ss 0 | dpas 12 | grf 128
+w4z_rRp<4, 4> | lines 1344 | calls 0 | send 121 | spill.ss 0 | dpas 16 | grf 128
+w4z_rRp<4, 3> | lines 1180 | calls 0 | send 102 | spill.ss 0 | dpas 12 | grf 128
+w4z_rRp<2, 4> | lines 1104 | calls 0 | send 85 | spill.ss 0 | dpas 16 | grf 128
+w4z_rRp<2, 3> | lines 969 | calls 0 | send 74 | spill.ss 0 | dpas 12 | grf 128
+w4z_r1p<4, 2> | lines 1054 | calls 0 | send 49 | spill.ss 0 | dpas 16 | grf 128
+w4z_r1p<4, 1> | lines 704 | calls 0 | send 55 | spill.ss 0 | dpas 0 | grf 128
+w4z_r1p<4, 0> | lines 1047 | calls 0 | send 55 | spill.ss 0 | dpas 16 | grf 128
+w4z_r1p<3, 2> | lines 942 | calls 0 | send 47 | spill.ss 0 | dpas 12 | grf 128
+w4z_r1p<3, 1> | lines 680 | calls 0 | send 51 | spill.ss 0 | dpas 0 | grf 128
+w4z_r1p<3, 0> | lines 939 | calls 0 | send 51 | spill.ss 0 | dpas 12 | grf 128
+w4z_r1c<4> | lines 980 | calls 0 | send 63 | spill.ss 0 | dpas 16 | grf 128
+w4z_r1c<3> | lines 868 | calls 0 | send 59 | spill.ss 0 | dpas 12 | grf 128
+w4z_rx<8, 12> | lines 1262 | calls 1 | send 65 | spill.ss 0 | dpas 4 | grf 128
+w4z_rx<4, 12> | lines 1010 | calls 1 | send 55 | spill.ss 0 | dpas 4 | grf 128
+w4z_rx<2, 12> | lines 887 | calls 1 | send 50 | spill.ss 0 | dpas 4 | grf 128
+w4z_rx<1, 12> | lines 835 | calls 1 | send 48 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<8, 12, 2> | lines 1483 | calls 1 | send 117 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<8, 12, 1> | lines 1472 | calls 1 | send 120 | spill.ss 0 | dpas 0 | grf 128
+w4z_r<8, 12, 0> | lines 1549 | calls 1 | send 120 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<4, 12, 2> | lines 1163 | calls 1 | send 93 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<4, 12, 1> | lines 1145 | calls 1 | send 96 | spill.ss 0 | dpas 0 | grf 128
+w4z_r<4, 12, 0> | lines 1232 | calls 1 | send 96 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<32, 12, 0> | lines 3560 | calls 1 | send 303 | spill.ss 0 | dpas 16 | grf 128
+w4z_r<2, 12, 2> | lines 1002 | calls 1 | send 81 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<2, 12, 1> | lines 977 | calls 1 | send 84 | spill.ss 0 | dpas 0 | grf 128
+w4z_r<2, 12, 0> | lines 1069 | calls 1 | send 84 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<24, 12, 0> | lines 2889 | calls 1 | send 242 | spill.ss 0 | dpas 12 | grf 128
+w4z_r<1, 8, 0> | lines 741 | calls 0 | send 45 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<1, 6, 0> | lines 777 | calls 1 | send 43 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<1, 48, 0> | lines 770 | calls 1 | send 39 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<1, 24, 0> | lines 831 | calls 1 | send 61 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<1, 16, 0> | lines 765 | calls 0 | send 53 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<1, 12, 0> | lines 795 | calls 1 | send 49 | spill.ss 0 | dpas 4 | grf 128
+w4z_r<16, 12, 0> | lines 2222 | calls 1 | send 181 | spill.ss 0 | dpas 8 | grf 128
+moe_p3_t1rb2 | lines 520 | calls 1 | send 34 | spill.ss 0 | dpas 32 | grf 128
+k_ctl_fusedT<2, 8, true> | lines 4292 | calls 0 | send 389 | spill.ss 0 | dpas 34 | grf 128
+k_ctl_fusedT<2, 8, false> | lines 4984 | calls 0 | send 527 | spill.ss 141 | dpas 160 | grf 128
+k_ctl_fusedT<2, 4, true> | lines 3083 | calls 0 | send 261 | spill.ss 0 | dpas 34 | grf 128
+k_ctl_fusedT<2, 16, true> | lines 7130 | calls 0 | send 733 | spill.ss 96 | dpas 68 | grf 128
+k_ctl_fusedT<0, 8, true> | lines 4372 | calls 0 | send 389 | spill.ss 0 | dpas 34 | grf 128
+k_ctl_fusedT<0, 8, false> | lines 5090 | calls 0 | send 543 | spill.ss 157 | dpas 160 | grf 128
+k_ctl_fusedT<0, 4, true> | lines 3171 | calls 0 | send 261 | spill.ss 0 | dpas 34 | grf 128
+k_ctl_fusedT<0, 16, true> | lines 7259 | calls 0 | send 738 | spill.ss 101 | dpas 68 | grf 128
+moe_p3_isaT<8, 2> | lines 1958 | calls 1 | send 105 | spill.ss 0 | dpas 32 | grf 128
+moe_p3_isaT<8, 1> | lines 1051 | calls 1 | send 57 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_isaT<4, 1> | lines 680 | calls 1 | send 37 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_isaT<2, 1> | lines 482 | calls 1 | send 27 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t1s<8> | lines 455 | calls 1 | send 33 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t1s<6> | lines 491 | calls 3 | send 31 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t1s<4> | lines 440 | calls 1 | send 29 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t1s<3> | lines 481 | calls 3 | send 28 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t1s<2> | lines 434 | calls 1 | send 27 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t1s<1> | lines 421 | calls 1 | send 22 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_t1s<16> | lines 479 | calls 1 | send 41 | spill.ss 0 | dpas 16 | grf 128
+moe_p3_isa | lines 385 | calls 1 | send 21 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<2, true, 0, 0, 0, 0> | lines 3513 | calls 2 | send 659 | spill.ss 495 | dpas 32 | grf 128
+moe_fp8g_t<2, false, 0, 0, 0, 0> | lines 3513 | calls 2 | send 659 | spill.ss 495 | dpas 32 | grf 128
+moe_fp8g_t<1, true, 0, 0, 0, 0> | lines 1616 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 2, 0, 0, 0> | lines 1794 | calls 2 | send 142 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 1, 0, 0, 0> | lines 1766 | calls 2 | send 126 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 6, 0, 0> | lines 1621 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 5, 1, 0> | lines 1622 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 5, 0, 0> | lines 1621 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 3, 0, 0> | lines 1621 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 2, 2, 0> | lines 1622 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 2, 0, 0> | lines 1621 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 1, 1, 0> | lines 1622 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 1, 0, 0> | lines 1621 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 0, 2, 0> | lines 1613 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 0, 1, 0> | lines 1613 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 0, 0, 5> | lines 1357 | calls 2 | send 55 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 0, 0, 4> | lines 1530 | calls 2 | send 86 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<1, false, 0, 0, 0, 3> | lines 1613 | calls 2 | send 94 | spill.ss 0 | dpas 0 | grf 128
+moe_fp8g_t<1, false, 0, 0, 0, 2> | lines 1073 | calls 2 | send 94 | spill.ss 0 | dpas 0 | grf 128
+moe_fp8g_t<1, false, 0, 0, 0, 1> | lines 1009 | calls 2 | send 94 | spill.ss 0 | dpas 0 | grf 128
+moe_fp8g_t<1, false, 0, 0, 0, 0> | lines 1616 | calls 2 | send 94 | spill.ss 0 | dpas 16 | grf 128
+moe_fp8g_t<0, false, 0, 0, 0, 0> | lines 1435 | calls 2 | send 59 | spill.ss 0 | dpas 16 | grf 128
+w4_gemv_r<12, 8> | lines 638 | calls 0 | send 65 | spill.ss 0 | dpas 4 | grf 128
+w4_gemv_r<12, 4> | lines 451 | calls 0 | send 45 | spill.ss 0 | dpas 4 | grf 128
+w4_gemv_r<12, 2> | lines 357 | calls 0 | send 35 | spill.ss 0 | dpas 4 | grf 128
+w4_gemv_r<12, 1> | lines 313 | calls 0 | send 30 | spill.ss 0 | dpas 4 | grf 128
+ISAALLDONE

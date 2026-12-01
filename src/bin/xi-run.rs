@@ -397,6 +397,31 @@ fn main() {
         if let Ok(pth) = std::env::var("XI_DUMP_PLAIN") { std::fs::write(pth, o.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")).unwrap(); }
         return;
     }
+    if let Some(i) = a.iter().position(|x| x == "--verify-timeline") {
+        // per-kernel GPU timeline (needs XIK_PROFILE=1) of one verify pass per width; dump to <prefix>.T<w>.tl (tag, start us, end us, kernel name)
+        let pre = std::env::var("XI_TL_PREFIX").unwrap_or("tl".into());
+        let c0 = e.prefill_drafting(&ids).unwrap();
+        let mut cur = c0;
+        for _ in 0..4 { cur = e.forward(&[cur], false, true).unwrap()[0]; }
+        for w in a[i + 1].split(',').map(|x| x.parse::<usize>().unwrap()) {
+            let blk: Vec<i32> = if w <= 1 { vec![cur] } else { ids[ids.len() - w..].to_vec() };
+            if w == 0 { e.ingest_pending().unwrap(); }
+            for rep in 0..2 {
+                unsafe { std::env::set_var("XIK_TL_DUMP", format!("{pre}.T{w}.tl")); }
+                e.prof_rec(true); e.prof_tag(0);
+                if w == 0 { e.draft(cur).unwrap(); } else if w == 1 { cur = e.forward(&blk, false, true).unwrap()[0]; } else { e.verify(&blk).unwrap(); e.commit(1).unwrap(); }
+                let seg = e.prof_segments(); e.prof_rec(false); if w != 0 { e.discard_pending(); }
+                if rep == 1 { eprintln!("T={w}: {} kernels, sum of kernel durations {:.3} ms, GPU span {:.3} ms", seg[0][1], seg[0][2] / 1e3, seg[0][3] / 1e3); }
+            }
+        }
+        return;
+    }
+    if let Some(i) = a.iter().position(|x| x == "--width-profile") {
+        let w: Vec<usize> = a[i + 1].split(',').map(|x| x.parse().unwrap()).collect();
+        let reps: usize = std::env::var("XI_WIDTH_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+        eprint!("{}", xeinkling::spec::width_profile(&mut e, &ids, &w, reps).unwrap());
+        return;
+    }
     if a.iter().any(|x| x == "--cost-profile") {
         eprint!("{}", xeinkling::spec::cost_profile(&mut e, &ids).unwrap());
         return;

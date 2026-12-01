@@ -27,7 +27,8 @@ fn main() {
     let n: usize = a[3].parse().unwrap();
     let tok = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json")).unwrap();
     let ids: Vec<i32> = tok.encode(a[2].as_str(), false).unwrap().get_ids().iter().map(|&x| x as i32).collect();
-    let mut e = Engine::new(&dir, 4096, 64).expect("engine");
+    let mt: usize = std::env::var("XI_MAX_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
+    let mut e = Engine::new(&dir, 4096, mt).expect("engine");
     let l0 = ids.len();
     let sec = std::env::var("XI_DIV_SECTIONS").unwrap_or("1234".into());
     let ks: Vec<usize> = std::env::var("XI_DIV_KS").unwrap_or("2,4,8,16,32".into()).split(',').map(|x| x.parse().unwrap()).collect();
@@ -90,7 +91,8 @@ fn main() {
             (0..NSLOT).flat_map(|s| { let (l, ps) = slot_layer(s); (l0..pos).map(move |q| (l, ps, q)) }).collect::<Vec<_>>().into_iter().map(|(l, ps, q)| e.diag_route(l, ps, q as i32)).collect()
         };
         e.reset(); e.diag_route_clear();
-        let (h, _st, hs) = generate_hybrid(&mut e, &ids, n, 8, 63, true).unwrap();
+        let mc: usize = std::env::var("XI_MAX_COPY").ok().and_then(|v| v.parse().ok()).unwrap_or(63);
+        let (h, _st, hs) = generate_hybrid(&mut e, &ids, n, 8, mc, true).unwrap();
         let pos_h = e.pos();
         let probe_tok = ids[0]; // the same arbitrary next input for both states
         let (kh, vh, ch) = snap_all(&mut e, pos_h);

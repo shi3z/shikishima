@@ -7,6 +7,8 @@ pub const VOCAB_U: usize = 200058;
 pub struct Engine {
     ctx: *mut ffi::XikCtx,
     pub max_tokens: usize,
+    /// prompt chunk width of `prefill` (XI_PREFILL_CHUNK, default max_tokens): lets a wide verify width keep the prefill passes of a narrower build
+    pub prefill_chunk: usize,
     pub logits: Vec<f32>,
     pub has_drafter: bool,
 }
@@ -45,7 +47,8 @@ impl Engine {
         if unsafe { ffi::xik_finalize(ctx) } != 0 {
             return Err(last_error());
         }
-        Ok(Self { ctx, max_tokens, logits: vec![0.0; VOCAB_U], has_drafter })
+        let prefill_chunk = std::env::var("XI_PREFILL_CHUNK").ok().and_then(|v| v.parse().ok()).unwrap_or(max_tokens).clamp(1, max_tokens);
+        Ok(Self { ctx, max_tokens, prefill_chunk, logits: vec![0.0; VOCAB_U], has_drafter })
     }
 
     pub fn reset(&mut self) {
@@ -149,7 +152,7 @@ impl Engine {
     /// Prefill that also feeds the drafter context.
     pub fn prefill_drafting(&mut self, ids: &[i32]) -> Result<i32, String> {
         let mut last = 0;
-        for ch in ids.chunks(self.max_tokens) {
+        for ch in ids.chunks(self.prefill_chunk) {
             last = self.forward(ch, false, true)?.pop().unwrap();
             self.ingest_pending()?;
         }
@@ -159,7 +162,7 @@ impl Engine {
     /// Chunked prefill; returns the greedy token after the last prompt token.
     pub fn prefill(&mut self, ids: &[i32]) -> Result<i32, String> {
         let mut last = 0;
-        for ch in ids.chunks(self.max_tokens) {
+        for ch in ids.chunks(self.prefill_chunk) {
             last = self.forward(ch, false, true)?.pop().unwrap();
             if self.pending() > 128 {
                 self.discard_pending(); // plain prefill: the drafter is not used for this sequence

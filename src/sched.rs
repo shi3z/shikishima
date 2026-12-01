@@ -103,7 +103,11 @@ impl Rng {
 const VR_SHAPE: [f64; 65] = [1.00, 1.00, 1.34, 1.55, 1.81, 2.06, 2.23, 2.40, 2.55, 2.77, 2.88, 3.16, 3.25, 3.40, 3.66, 3.74, 3.82, 4.59, 4.71, 4.80, 4.88, 5.14, 5.22, 5.29, 5.52, 5.72, 5.81, 5.99, 6.12, 6.22, 6.29, 6.53, 6.63, 6.91, 7.09, 7.21, 7.30, 7.46, 7.59, 7.69, 7.78, 8.07, 8.18, 8.26, 8.43, 8.59, 8.70, 8.82, 8.98, 9.30, 9.40, 9.58, 9.70, 9.84, 9.99, 10.12, 10.26, 10.49, 10.67, 10.78, 10.89, 11.04, 11.18, 11.31, 11.45];
 /// bins of the target's mean top-1 / top-2 logit margin (the DSpark acceptance rises from ~1 to ~5 accepted of 7 across them)
 fn mgbin(m: f64) -> usize { if m < 2.0 { 0 } else if m < 4.0 { 1 } else if m < 6.0 { 2 } else if m < 8.0 { 3 } else { 4 } }
-fn wclass(t: usize) -> usize { match t { 0..=4 => 0, 5..=8 => 1, 9..=16 => 2, 17..=32 => 3, _ => 4 } }
+fn wclass(t: usize) -> usize { match t { 0..=4 => 0, 5..=8 => 1, 9..=16 => 2, 17..=32 => 3, 33..=64 => 4, 65..=128 => 5, _ => 6 } }
+/// verify(T) + commit in plain steps: the measured table up to 64, beyond that the measured slope of natural-text verify passes
+/// (width profile, docs section 30: 0.149 plain steps per extra row with the default attention)
+const VR_TAIL: f64 = 0.149;
+fn vr(t: usize) -> f64 { if t <= 64 { VR_SHAPE[t] } else { VR_SHAPE[64] + (t - 64) as f64 * VR_TAIL } }
 fn mbucket(m: usize) -> usize { match m { 0..=3 => 0, 4 => 1, 5 => 2, 6..=8 => 3, 9..=11 => 4, _ => 5 } }
 
 /// confidence calibration prior: P(proposal accepted | previous accepted, drafter top-1 probability in [b/10, (b+1)/10)), tuning traces
@@ -112,7 +116,7 @@ const CAL_PRIOR: [f64; 10] = [0.02, 0.1, 0.18, 0.23, 0.37, 0.40, 0.46, 0.55, 0.7
 pub struct Sched {
     t_plain: f64,
     nplain: usize,
-    vscale: [f64; 5],
+    vscale: [f64; 7],
     t_draft: f64, // ingest + draft
     copy: Vec<Surv>,
     dmu: f64,     // realised DSpark round speed / plain speed (decayed mean)
@@ -157,18 +161,19 @@ pub struct Sched {
 impl Sched {
     pub fn new() -> Self {
         let f = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        let ccp = [1usize, 2, 4, 8, 16, 32, 64];
+        let ccp = [1usize, 2, 4, 8, 16, 32, 64, 128, 255];
         // copy priors: conditional survival between checkpoints per suffix-match bucket, pooled over the tuning traces (bench/sched),
         // the first checkpoint of the short-match buckets shrunk towards pessimism (they vary most between prompts)
-        let cpri: [[f64; 7]; 6] = [
-            [0.55, 0.70, 0.50, 0.60, 0.15, 0.30, 0.30],
-            [0.65, 0.66, 0.60, 0.60, 0.15, 0.30, 0.30],
-            [0.65, 0.70, 0.75, 0.60, 0.15, 0.30, 0.30],
-            [0.80, 0.85, 0.80, 0.55, 0.25, 0.50, 0.50],
-            [0.85, 0.90, 0.85, 0.30, 0.50, 0.60, 0.60],
-            [0.97, 0.98, 0.96, 0.97, 0.95, 0.90, 0.85]];
+        // checkpoints 128 / 255 (traces with 255-token proposals): only the long-match bucket has data (P(>= 128 | >= 64) 0.48 of 122); the others stay pessimistic
+        let cpri: [[f64; 9]; 6] = [
+            [0.55, 0.70, 0.50, 0.60, 0.15, 0.30, 0.30, 0.40, 0.30],
+            [0.65, 0.66, 0.60, 0.60, 0.15, 0.30, 0.30, 0.40, 0.30],
+            [0.65, 0.70, 0.75, 0.60, 0.15, 0.30, 0.30, 0.40, 0.30],
+            [0.80, 0.85, 0.80, 0.55, 0.25, 0.50, 0.50, 0.40, 0.30],
+            [0.85, 0.90, 0.85, 0.30, 0.50, 0.60, 0.60, 0.40, 0.30],
+            [0.97, 0.98, 0.96, 0.97, 0.95, 0.90, 0.85, 0.50, 0.40]];
         Self {
-            t_plain: f("XI_SCHED_TPLAIN", 0.0095), nplain: 0, vscale: [1.0; 5], t_draft: f("XI_SCHED_TDRAFT", 0.0049),
+            t_plain: f("XI_SCHED_TPLAIN", 0.0095), nplain: 0, vscale: [1.0; 7], t_draft: f("XI_SCHED_TDRAFT", 0.0049),
             copy: cpri.iter().map(|p| Surv::new(&ccp, p)).collect(),
             dmu: f("XI_SCHED_DPRIOR", 0.5), dcnt: 1.0,
             cal_h: CAL_PRIOR.map(|p| 4.0 * p), cal_t: [4.0; 10], last_conf: [1.0; 7],
@@ -176,7 +181,7 @@ impl Sched {
             ts: std::env::var("XI_SCHED_EXPLORE").map(|v| v == "ts").unwrap_or(false),
             use_ctx: std::env::var("XI_SCHED_CTX").map(|v| v != "0").unwrap_or(true),
             trim_on: std::env::var("XI_SCHED_TRIM").map(|v| v != "0").unwrap_or(true),
-            kmax_copy: f("XI_SCHED_KCOPY", 63.0) as usize,
+            kmax_copy: f("XI_SCHED_KCOPY", 255.0) as usize,
             lam: f("XI_SCHED_LAMBDA", 1.0),
             dvar: 4.0, dsd: 2.0, cgain: 0.0, copy_net: std::env::var("XI_SCHED_CNET").is_ok(),
             gate_gap: std::env::var("XI_SCHED_GATE").map(|v| v != "ts").unwrap_or(true),
@@ -186,9 +191,9 @@ impl Sched {
         }
     }
     fn vcost(&self, t: usize) -> f64 {
-        let t = t.clamp(1, 64);
+        let t = t.clamp(1, 256);
         if t == 1 { return self.t_plain; }
-        self.t_plain * VR_SHAPE[t] * self.vscale[wclass(t)]
+        self.t_plain * vr(t) * self.vscale[wclass(t)]
     }
     fn cal(&self, c: f32) -> f64 {
         if c < 0.0 { return 0.6; } // no confidence available
@@ -289,7 +294,7 @@ impl Policy for Sched {
             self.t_plain += a * (r.t_verify - self.t_plain);
         } else {
             let t = r.k + 1;
-            let obs = (r.t_verify + r.t_commit) / (self.t_plain * VR_SHAPE[t.min(64)]);
+            let obs = (r.t_verify + r.t_commit) / (self.t_plain * vr(t.min(256)));
             let w = wclass(t);
             self.vscale[w] += 0.25 * (obs.clamp(0.3, 3.0) - self.vscale[w]);
         }

@@ -83,7 +83,7 @@ constexpr int QD = NH * HD, KVD = NKV * HD, RD = NH * DREL;
 constexpr int CORE0 = 6, CORE1 = 18, NCORE = 12, NPASS = 3, BLK = 6, RANK = 64;
 constexpr int NSLOT = NLAYER + (NPASS - 1) * NCORE;  // 48
 constexpr int RING = 2048;                           // local KV ring (>= WIN + max_tokens)
-constexpr int CAPR = 256;
+constexpr int CAPR = 1024;  // drafter hidden-state ring (>= pending backlog + widest verify; was 256)
 constexpr int KSMAX = 8, KS_FP4 = 2, DFF_ = 9216;
 constexpr float EPS = 1e-6f, QK_CLIP = 22.627416997969522f, REL_CLIP = 8.0f;
 constexpr float GATE_CAP = 4.0f, UP_CAP = 25.0f, FINAL_CAP = 30.0f, ROUTE_SCALE = 8.0f;
@@ -3670,6 +3670,171 @@ void k_attn_p(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int pos
   });
 }
 
+// T > 1 attention with K / V loads shared by TB consecutive tokens of one head (verify / prefill).  Per (token, head) the arithmetic is that of
+// k_attn_p<NSPL> operation for operation: the score of every key is the same left-to-right chain of products and adds, the softmax numerator /
+// denominator use the same per-thread partial sums (j = tid, tid + WGS, ...) followed by the same group reduction, the PV sum runs over the same
+// key range of the same key split in ascending order, and the 4 split partials are added in the same order.  Only the thread -> (token, key) mapping
+// changes: a K row is loaded once and scored against the TB query vectors, a V row once and accumulated into the TB outputs it belongs to.
+// bf16 K cache only.  work-group = (token block, head), WGS = NSPL * HD threads.
+template <int NSPL, int TB>
+void k_attn_pm(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int pos0) {
+  const float *q = c->qb, *r = c->rb, *sink = c->sinkb, *gate = c->gateb;
+  const float *vc = c->vcache[slot];
+  const uint16_t *kcb = reinterpret_cast<const uint16_t *>(c->kcache[slot]);
+  const uint16_t *rp = lw.rel_proj;
+  float *out = c->attn_o;
+  const int32_t *dpp = c->dparams;
+  const int nkmax = local ? std::min(WIN, pos0 + T) : pos0 + T;
+  const float scale = 1.0f / sycl::sqrt((float)HD);
+  constexpr int WGS = NSPL * HD;
+  const int nblk = (T + TB - 1) / TB;
+  static const int abl_s = getenv("XIK_ATTN_PM_ABL") ? atoi(getenv("XIK_ATTN_PM_ABL")) : 0; const int abl = abl_s;  // timing ablation (result invalid): 1 no QK chain, 2 no bias, 4 no PV, 8 no softmax
+  c->q.submit([&](handler &h) {
+    local_accessor<float, 1> lg(range<1>((size_t)TB * nkmax), h);
+    local_accessor<float, 1> qs(range<1>(TB * HD), h);
+    local_accessor<float, 1> rvs(range<1>(TB * DREL), h);
+    local_accessor<float, 1> red(range<1>(WGS), h);
+    h.parallel_for(nd_range<1>((size_t)nblk * NH * WGS, WGS), [=](nd_item<1> it) {
+      const int idx = it.get_group(0), tid = it.get_local_id(0);
+      const int tb = idx / NH, hh = idx % NH, kvh = hh / (NH / NKV);
+      auto g = it.get_group();
+      const int t0 = tb * TB, ntb = std::min(TB, T - t0);
+      const int base = dpp[0] + t0;
+      int pos[TB], lo[TB], nk[TB];
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) {
+        const int ttc = tt < ntb ? tt : ntb - 1;  // clamp: unused slots repeat the last token (their results are never stored)
+        pos[tt] = base + ttc;
+        lo[tt] = local ? sycl::max(0, pos[tt] - WIN + 1) : 0;
+        nk[tt] = pos[tt] - lo[tt] + 1;
+      }
+      for (int tt = 0; tt < ntb; tt++) {
+        if (tid < HD) qs[tt * HD + tid] = q[(size_t)(t0 + tt) * QD + hh * HD + tid];
+        if (tid < DREL) rvs[tt * DREL + tid] = r[(size_t)(t0 + tt) * RD + hh * DREL + tid];
+      }
+      group_barrier(g);
+      float sk[TB];
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) sk[tt] = sink[(size_t)(t0 + (tt < ntb ? tt : ntb - 1)) * NH + hh];
+      float mx[TB];
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) mx[tt] = 0.f;
+      // ---- scores: thread = key (union range), K row loaded once for the TB tokens
+      const int kp_lo = lo[0], kp_hi = pos[ntb - 1];
+      for (int kp = kp_lo + tid; kp <= kp_hi; kp += WGS) {
+        const size_t slotpos = local ? (size_t)(kp % RING) : (size_t)kp;
+        const uint16_t *kb = kcb + slotpos * KVD + kvh * HD;
+        float s[TB];
+#pragma unroll
+        for (int tt = 0; tt < TB; tt++) s[tt] = 0.f;
+        for (int d = 0; d < ((abl & 1) ? 8 : HD); d += 8) {
+          vec<uint16_t, 8> u = *reinterpret_cast<const vec<uint16_t, 8> *>(kb + d);
+          float k0 = sycl::bit_cast<float>((uint32_t)u[0] << 16), k1 = sycl::bit_cast<float>((uint32_t)u[1] << 16),
+                k2 = sycl::bit_cast<float>((uint32_t)u[2] << 16), k3 = sycl::bit_cast<float>((uint32_t)u[3] << 16);
+          float k4 = sycl::bit_cast<float>((uint32_t)u[4] << 16), k5 = sycl::bit_cast<float>((uint32_t)u[5] << 16),
+                k6 = sycl::bit_cast<float>((uint32_t)u[6] << 16), k7 = sycl::bit_cast<float>((uint32_t)u[7] << 16);
+#pragma unroll
+          for (int tt = 0; tt < TB; tt++) {
+            const float *qv = &qs[tt * HD + d];
+            s[tt] += qv[0] * k0 + qv[1] * k1 + qv[2] * k2 + qv[3] * k3;
+            s[tt] += qv[4] * k4 + qv[5] * k5 + qv[6] * k6 + qv[7] * k7;
+          }
+        }
+#pragma unroll
+        for (int tt = 0; tt < TB; tt++) {
+          if (tt < ntb && kp >= lo[tt] && kp <= pos[tt]) {
+            const int dist = pos[tt] - kp;
+            float bias = 0.f;
+            if (dist < EXT && !(abl & 2))
+              for (int e = 0; e < DREL; e++) bias += rvs[tt * DREL + e] * bf2f(rp[(size_t)e * EXT + dist]);
+            float l = s[tt] * scale + bias - sk[tt];
+            lg[tt * nkmax + (kp - lo[tt])] = l;
+            mx[tt] = sycl::fmax(mx[tt], l);
+          }
+        }
+      }
+      group_barrier(g);
+      // ---- softmax pieces per token (same per-thread partials + same group reductions as k_attn_p)
+      float den[TB];
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) {
+        if (tt < ntb) {
+          const float m = reduce_over_group(g, mx[tt], maximum<float>());
+          mx[tt] = m;
+          float dn = 0.f;
+          for (int j = tid; j < nk[tt]; j += WGS) {
+            float e = sycl::exp(lg[tt * nkmax + j] - m);
+            lg[tt * nkmax + j] = e;
+            dn += e;
+          }
+          den[tt] = reduce_over_group(g, dn, plus<float>()) + sycl::exp(-m);
+        }
+      }
+      group_barrier(g);
+      // ---- PV: thread (key split cs, dim d); V row loaded once for the tokens whose split range contains it
+      const int cs = tid / HD, d = tid % HD;
+      int ks[TB], ke[TB];  // key range [ks, ke) of this thread's split per token
+      int ku0 = 0x7fffffff, ku1 = 0;
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) {
+        const int j0 = (int)((long)nk[tt] * cs / NSPL), j1 = (int)((long)nk[tt] * (cs + 1) / NSPL);
+        ks[tt] = tt < ntb ? lo[tt] + j0 : 0; ke[tt] = tt < ntb ? lo[tt] + j1 : 0;
+        if (tt < ntb) { ku0 = sycl::min(ku0, ks[tt]); ku1 = sycl::max(ku1, ke[tt]); }
+      }
+      float o[TB];
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) o[tt] = 0.f;
+      // keys every token of the block accumulates: [ki0, ki1); the edges (at most TB keys each side) need the per-token range test.  Per token the keys are
+      // still visited in ascending order (head edge, interior, tail edge), so every sum is the one of k_attn_p.
+      int ki0 = 0, ki1 = 0x7fffffff;
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) if (tt < ntb) { ki0 = sycl::max(ki0, ks[tt]); ki1 = sycl::min(ki1, ke[tt]); }
+      if (ki1 < ki0) { ki0 = ku0; ki1 = ku0; }  // no common range: everything through the predicated loops
+      int kp = ku0;
+      if (abl & 4) kp = ku1;
+      for (; kp < ki0 && kp < ku1; kp++) {
+        const float v1 = vc[(local ? (size_t)(kp % RING) : (size_t)kp) * KVD + kvh * HD + d];
+#pragma unroll
+        for (int tt = 0; tt < TB; tt++)
+          if (kp >= ks[tt] && kp < ke[tt]) o[tt] += lg[tt * nkmax + (kp - lo[tt])] * v1;
+      }
+      for (; kp + 8 <= ki1 && kp >= ki0; kp += 8) {
+        float vv[8];
+#pragma unroll
+        for (int u = 0; u < 8; u++) vv[u] = vc[(local ? (size_t)((kp + u) % RING) : (size_t)(kp + u)) * KVD + kvh * HD + d];
+#pragma unroll
+        for (int u = 0; u < 8; u++)
+#pragma unroll
+          for (int tt = 0; tt < TB; tt++)
+            if (tt < ntb) o[tt] += lg[tt * nkmax + (kp + u - lo[tt])] * vv[u];
+      }
+      for (; kp < ku1; kp++) {
+        const float v1 = vc[(local ? (size_t)(kp % RING) : (size_t)kp) * KVD + kvh * HD + d];
+#pragma unroll
+        for (int tt = 0; tt < TB; tt++)
+          if (kp >= ks[tt] && kp < ke[tt]) o[tt] += lg[tt * nkmax + (kp - lo[tt])] * v1;
+      }
+      // ---- combine the NSPL partials per token (same order) and write
+#pragma unroll
+      for (int tt = 0; tt < TB; tt++) {
+        if (tt < ntb) {
+          red[tid] = o[tt];
+          group_barrier(g);
+          if (tid < HD) {
+            float tot = red[tid];
+#pragma unroll
+            for (int k = 1; k < NSPL; k++) tot += red[k * HD + tid];
+            tot /= den[tt];
+            float gt = sigmoidf(gate[(size_t)(t0 + tt) * QD + hh * HD + tid]);
+            out[(size_t)(t0 + tt) * QD + hh * HD + tid] = rbf(tot * gt);
+          }
+          group_barrier(g);
+        }
+      }
+    });
+  });
+}
+
 // T = 1 fusion of k_kv (+ q / r clipping) into the key-split attention (XIK_FUSE_KVA, default off): one launch instead of two, no inter-work-group waiting.
 // Work-group (head hh) computes the new token's k / v of its kv head itself (redundantly in the 3 heads of a kv group; head hh % 3 == 0 writes the cache), clips its
 // own q / r, and uses the new k / v from SLM for the current position (same rounding as the cache value).  Extra work-groups write the conv state (no consumer here).
@@ -3941,6 +4106,19 @@ void k_attn(xik_ctx *c, const LayerW &lw, int slot, bool local, int T, int pos0)
   if (atp == 4 && pfwo && T == 1) {
     auto it2 = g_w4alt.find(lw.wo);
     if (it2 != g_w4alt.end()) return k_attn_p<4>(c, lw, slot, local, T, pos0, (const uint8_t *)it2->second.w, it2->second.wb, (const uint8_t *)it2->second.sz, it2->second.sb);
+  }
+  {  // XIK_ATTN_TB: tokens per work-group of the shared-load attention (0 = k_attn_p, default off until validated)
+    // default 4 tokens per work-group for T >= 8 (measured: T = 2..4 are slower with it, T = 8: -5 %, T = 64: -9 %, T = 256: -11 % of the pass); XIK_ATTN_TB=0 restores k_attn_p
+    static const int tbe = getenv("XIK_ATTN_TB") ? atoi(getenv("XIK_ATTN_TB")) : 4;
+    static const int tmin = getenv("XIK_ATTN_TB_MIN") ? atoi(getenv("XIK_ATTN_TB_MIN")) : 8;
+    if (tbe > 0 && atp == 4 && T >= tmin && c->kbf16) {
+      const int nkmax = local ? std::min(WIN, pos0 + T) : pos0 + T;
+      int tb = std::min(tbe, 8);
+      while (tb > 1 && (size_t)tb * nkmax * 4 > 88 * 1024) tb /= 2;
+      if (tb >= 8) return k_attn_pm<4, 8>(c, lw, slot, local, T, pos0);
+      if (tb >= 4) return k_attn_pm<4, 4>(c, lw, slot, local, T, pos0);
+      if (tb >= 2) return k_attn_pm<4, 2>(c, lw, slot, local, T, pos0);
+    }
   }
   if (atp == 4) return k_attn_p<4>(c, lw, slot, local, T, pos0);
   if (atp == 8) return k_attn_p<8>(c, lw, slot, local, T, pos0);
@@ -6296,7 +6474,9 @@ void d_head_prep(xik_ctx *c, const float *src, int nheads, const uint16_t *w, bo
 }
 
 // block attention: 8 queries x 24 heads, keys = cached context (window for local layers) + all 8 block keys.
-void d_attn(xik_ctx *c, int li, const float *q, const float *kb, const float *vb, float *out) {
+void d_attn_old(xik_ctx *c, int li, const float *q, const float *kb, const float *vb, float *out);
+void d_attn(xik_ctx *c, int li, const float *q, const float *kb, const float *vb, float *out);
+void d_attn_old(xik_ctx *c, int li, const float *q, const float *kb, const float *vb, float *out) {
   bool local = d_local(li);
   int dpos = c->dpos;
   int lo = local ? std::max(0, dpos - WIN) : 0;
@@ -6357,6 +6537,98 @@ void d_attn(xik_ctx *c, int li, const float *q, const float *kb, const float *vb
   });
 }
 
+// Drafter attention with the K / V rows shared by RB query rows (all DB rows of a block attend the same keys): work-group = (row block, head), 128 threads.
+// Per (row, head) the operations are those of d_attn: the same left-to-right score chain per 4 dims, the same per-thread partial sums and group
+// reductions of the softmax, the same ascending PV sum, so the drafts are bit-identical; only the K / V loads are shared.
+template <int RB>
+void d_attn_rb(xik_ctx *c, int li, const float *q, const float *kb, const float *vb, float *out) {
+  const bool local = d_local(li);
+  const int dpos = c->dpos;
+  const int lo = local ? std::max(0, dpos - WIN) : 0;
+  const int nctx = dpos - lo;
+  const float *kc = c->dkc[li], *vc = c->dvc[li];
+  const int nk = nctx + DB;
+  const float scale = 1.0f / sycl::sqrt((float)HD);
+  c->q.submit([&](handler &h) {
+    local_accessor<float, 1> lg(range<1>((size_t)RB * nk), h);
+    local_accessor<float, 1> qs(range<1>(RB * HD), h);
+    h.parallel_for(nd_range<1>((size_t)(DB / RB) * NH * HD, HD), [=](nd_item<1> it) {
+      const int idx = it.get_group(0), tid = it.get_local_id(0);
+      const int rbk = idx / NH, hh = idx % NH, kvh = hh / (NH / NKV);
+      const int r0 = rbk * RB;
+      auto g = it.get_group();
+#pragma unroll
+      for (int rr = 0; rr < RB; rr++) qs[rr * HD + tid] = q[(size_t)(r0 + rr) * QD + hh * HD + tid];
+      group_barrier(g);
+      float mx[RB];
+#pragma unroll
+      for (int rr = 0; rr < RB; rr++) mx[rr] = -3.0e38f;
+      for (int j = tid; j < nk; j += HD) {
+        const float *kr;
+        if (j < nctx) { int p = lo + j; kr = kc + (size_t)(local ? p % RING : p) * KVD + kvh * HD; }
+        else kr = kb + (size_t)(j - nctx) * KVD + kvh * HD;
+        float sacc[RB];
+#pragma unroll
+        for (int rr = 0; rr < RB; rr++) sacc[rr] = 0.f;
+        for (int d = 0; d < HD; d += 4) {
+          vec<float, 4> kk = *reinterpret_cast<const vec<float, 4> *>(kr + d);
+#pragma unroll
+          for (int rr = 0; rr < RB; rr++) sacc[rr] += qs[rr * HD + d] * kk[0] + qs[rr * HD + d + 1] * kk[1] + qs[rr * HD + d + 2] * kk[2] + qs[rr * HD + d + 3] * kk[3];
+        }
+#pragma unroll
+        for (int rr = 0; rr < RB; rr++) { sacc[rr] *= scale; lg[rr * nk + j] = sacc[rr]; mx[rr] = sycl::fmax(mx[rr], sacc[rr]); }
+      }
+      float den[RB];
+#pragma unroll
+      for (int rr = 0; rr < RB; rr++) {
+        const float m = reduce_over_group(g, mx[rr], maximum<float>());
+        mx[rr] = m;
+        float dn = 0.f;
+        for (int j = tid; j < nk; j += HD) { float e = sycl::exp(lg[rr * nk + j] - m); lg[rr * nk + j] = e; dn += e; }
+        den[rr] = reduce_over_group(g, dn, plus<float>());
+      }
+      group_barrier(g);
+      float o[RB];
+#pragma unroll
+      for (int rr = 0; rr < RB; rr++) o[rr] = 0.f;
+      auto vrow = [&](int j) -> const float * {
+        if (j < nctx) { int p = lo + j; return vc + (size_t)(local ? p % RING : p) * KVD + kvh * HD; }
+        return vb + (size_t)(j - nctx) * KVD + kvh * HD;
+      };
+      int j = 0;
+      for (; j + 8 <= nk; j += 8) {  // the 8 V loads are issued together; the sums keep the ascending-j order
+        float vv[8];
+#pragma unroll
+        for (int u = 0; u < 8; u++) vv[u] = vrow(j + u)[tid];
+#pragma unroll
+        for (int u = 0; u < 8; u++)
+#pragma unroll
+          for (int rr = 0; rr < RB; rr++) o[rr] += lg[rr * nk + j + u] * vv[u];
+      }
+      for (; j < nk; j++) {
+        const float v = vrow(j)[tid];
+#pragma unroll
+        for (int rr = 0; rr < RB; rr++) o[rr] += lg[rr * nk + j] * v;
+      }
+#pragma unroll
+      for (int rr = 0; rr < RB; rr++) out[(size_t)(r0 + rr) * QD + hh * HD + tid] = rbf(o[rr] / den[rr]);
+    });
+  });
+}
+
+void d_attn(xik_ctx *c, int li, const float *q, const float *kb, const float *vb, float *out) {
+  static const int rbe = getenv("XIK_DATTN_RB") ? atoi(getenv("XIK_DATTN_RB")) : 8;  // rows per work-group of the shared-load drafter attention (bit-identical to d_attn_old; 0 = d_attn_old)
+  if (rbe > 0) {
+    const bool local = d_local(li);
+    const int nk = (local ? std::min(WIN, c->dpos) : c->dpos) + DB;
+    int rb = std::min(rbe, DB);
+    while (rb > 1 && (size_t)rb * nk * 4 > 88 * 1024) rb /= 2;
+    if (rb >= 8) return d_attn_rb<8>(c, li, q, kb, vb, out);
+    if (rb >= 4) return d_attn_rb<4>(c, li, q, kb, vb, out);
+    if (rb >= 2) return d_attn_rb<2>(c, li, q, kb, vb, out);
+  }
+  d_attn_old(c, li, q, kb, vb, out);
+}
 // sum = (first ? x : x + res); res = rbf(sum)
 void d_addres(xik_ctx *c, const float *x, float *res, float *sum, bool first, size_t n) {
   c->q.parallel_for(range<1>(n), [=](id<1> i) {
@@ -6396,8 +6668,20 @@ void d_mk_state(xik_ctx *c, int i, int32_t anchor_tok_dev_idx) {
       int prev = prevp[0];
       float acc = 0.f;
       const uint16_t *row = rw + (size_t)o * 5120;
-      for (int k = 0; k < DRANK; k++) acc += bf2f(row[k]) * st[k];
-      for (int k = 0; k < DRANK; k++) acc += bf2f(row[DRANK + k]) * bf2f(w1[(size_t)prev * DRANK + k]);
+      const uint16_t *wp = w1 + (size_t)prev * DRANK;
+      // 16-byte vector loads (8 bf16 / 8 floats at a time); the products are added in the same ascending-k order as the scalar loops
+      for (int k = 0; k < DRANK; k += 8) {
+        vec<uint16_t, 8> wv = *reinterpret_cast<const vec<uint16_t, 8> *>(row + k);
+        vec<float, 8> sv = *reinterpret_cast<const vec<float, 8> *>(st + k);
+#pragma unroll
+        for (int e = 0; e < 8; e++) acc += bf2f(wv[e]) * sv[e];
+      }
+      for (int k = 0; k < DRANK; k += 8) {
+        vec<uint16_t, 8> wv = *reinterpret_cast<const vec<uint16_t, 8> *>(row + DRANK + k);
+        vec<uint16_t, 8> pv = *reinterpret_cast<const vec<uint16_t, 8> *>(wp + k);
+#pragma unroll
+        for (int e = 0; e < 8; e++) acc += bf2f(wv[e]) * bf2f(pv[e]);
+      }
       raw[o] = rbf(acc + ctxv[o] + bf2f(rb[o]));
       group_barrier(g);
       if (o < DRANK) {

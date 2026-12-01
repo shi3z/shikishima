@@ -1,0 +1,24 @@
+[1] plain T=1 run twice: tokens identical true | all top-1/top-2 logits bit-identical true
+    plain margins (top1 - top2, softcapped logits): n 255 mean 10.72109 p50 12.78370 p99 18.93720 max 19.41369
+    rows with margin <= 0.01: 0
+    rows with margin <= 0.03: 3
+    rows with margin <= 0.1: 7
+    rows with margin <= 0.3: 13
+[2] one T=k verify pass from the identical state reached by T=1 steps (rows vs the T=1 rows at the same positions)
+    verify blocks of 128 with random partial commits: 4 passes, 3 with rollback; committed rows bit-identical to T=1 (token, top-1, top-2): 128 of 128
+[3] first 128 generated tokens fed as T=128 verify blocks vs T=1 steps (same tokens), state compared:
+    slot  0: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot  1: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot  5: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 11: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 17: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 23: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 29: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 35: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 41: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    slot 47: K rel.err 0.00e0 (0 of 131072 values differ) | V 0.00e0 (0) | conv state 0.00e0 (0 of 19968)
+    worst slot: K 0.00e0 V 0.00e0 conv 0.00e0
+    routing (layer, pass, position) visits: identical 6144 | same expert set, other order 0 | different expert set 0 | not recorded 0
+    next T=1 row after both: top1 28.18554 / 28.18554 (|d| 0.00000), margin 15.47310 / 15.47310
+[4] hybrid: 256 tokens, copy acc 187 / dspark acc 3, plain rounds 53, fallbacks 0 (changed 0)
+    hybrid output identical to plain (256 tokens)

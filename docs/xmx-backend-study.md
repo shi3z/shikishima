@@ -628,3 +628,110 @@ These estimates are consistent with the measured +25.8 %:
 - Bytes per token × measured speed gives 2729 MB × 99.1 = 270 GB/s for plain, 1146 × 198.0 = 227 GB/s for old and 854 × 249.2 =
   213 GB/s for new, against the B60's 456 GB/s.
 - These products are derived from the estimate. They are not measured bandwidth.
+
+## 30. Long copies, wide verify, drafter cost: what moved and what the 300 / 200 / 120 tok/s targets would need
+
+Data and scripts: `bench/verify/phase1/` (README there). All speed numbers are measured on the B60 at PCI 0000:03:00.0 with the second B60
+hidden (`ZE_AFFINITY_MASK=0`) unless marked *simulated* or *estimate*. Exactness checks and independent experiments ran on the second GPU.
+
+**Result.** Not reached: llamaperf-standard 300 (measured: std prompt 249 → 261), code 200 (162 → 164), Plain 120-130 (unchanged, 108). Every output
+is token-identical to Plain. Gains: geo-mean over the 13 prompts 169.6 → 172.1 tok/s; std 249.3 → 260.8; code_v1 177.3 → 184.3; h_csv 184.4 → 190.4;
+edit_py 406 → 415; prefill of 624 tokens 871 → 820 ms. Plain is unchanged (106.6 geo-mean both builds).
+
+**Wide verify is exact (measured).** `max_tokens` (verify width) is now independent of the prefill chunk (`XI_PREFILL_CHUNK`; default unchanged). The
+drafter's hidden-state ring `CAPR` grew from 256 to 1024 rows (a verify of 256 rows plus a backlog overflowed it). With xi-diverge
+(`XI_MAX_TOKENS=256`): one T = 2, 3, 5, 8, 16, 32, 64, 128, 256 pass from the identical state is bit-identical to the T = 1 rows (0 argmax flips, bit-reproducible)
+on two prompts; K / V / conv state after 128-row blocks with pseudo-random partial commits (rollback) is bit-identical; a hybrid run with copy cap 255
+leaves K / V (13.5 M / 43.2 M values), conv state (958 K) and all routing visits (12,288 / 12,240) identical to T = 1 stepping.
+
+### Phase 1: verify width (natural-text candidates, std prompt, 624-token context)
+
+Pass time (host wall, median of 7) with `k_attn_p` / with the new shared-load attention (section below), per row, and estimated quantities
+(**estimates** from `XIK_BYTES_EST`, not hardware counters):
+
+| T | pass ms | pass ms, new attention | ms / row | per-row speed-up vs T=1 | expert reuse (row-loads / distinct loads) | est. MB / committed token | commit(T) / commit(1) ms | est. XMX use |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 10.0 | | 10.0 | 1.0x | 1.0 | 2729 | | |
+| 2 | 13.1 | 14.3 | 6.6 | 1.5x | 1.31 | 1717 | 0.20 / 0.18 | 1.4 % |
+| 4 | 17.9 | 18.3 | 4.5 | 2.2x | 1.72 | 1137 | 0.19 / 0.19 | 2.2 % |
+| 8 | 26.1 | 24.9 | 3.3 | 3.1x | 2.16 | 812 | 0.18 / 0.18 | 3.2 % |
+| 16 | 41.0 | 40.4 | 2.6 | 3.9x | 2.78 | 585 | 0.19 / 0.19 | 4.0 % |
+| 32 | 68.4 | 64.6 | 2.1 | 4.7x | 4.31 | 366 | 0.20 / 0.20 | 5.0 % |
+| 64 | 113.1 | 102.9 | 1.77 | 5.7x | 7.02 | 220 | 0.25 / 0.23 | 6.2 % |
+| 128 | 204.9 | 184.7 | 1.60 | 6.3x | 11.9 | 128 | 0.27 / 0.25 | 7.0 % |
+| 256 | 399.9 | 356.8 | 1.56 | 6.4x | 21.3 | 71 | 0.23 / 0.23 | 7.2 % |
+
+(`bench/verify/phase1/width_table.md` has all 14 widths and the loss column.) Findings:
+- **The pass time is linear in T beyond T = 64** (1.5 ms per extra row). Expert reuse keeps growing (21x at T = 256) and the estimated bytes per token fall 38x,
+  but time per row only 6.4x, so wide verify is **not memory-bound**: at T = 256 the pass needs about 1.4 ms per row against about 0.16 ms of DRAM time per row
+  (estimate), and the XMX estimate is 7 % of the measured fp16 DPAS peak (97.6 TOPS, section 9-14). The cost sits in the exact-order scalar and
+  per-16-row kernels.
+- Kernel shares of one pass (GPU timelines, sum of kernel durations): T = 64 / 128 / 256: attention `k_attn_p<4>` 27 / 30 / 34 %, INT3 expert GEMM
+  `moe_p3_t<4,4>` 29 / 24 / 20 %, dense int4 `w4z_r<16>` (re-reads the weights every 16 rows) 13 / 14 / 14 %, fused controller 11 / 12 / 13 %, MXFP8 experts 7 / 7 / 6 %,
+  head 4-5 %. T = 8: INT3 experts (`moe_p3_isaT<8,1>`) 40 %, attention 19 %, MXFP8 experts 11 %, dense 11 %.
+- **Rejection loss** (only the first row accepted): T = 16: 30 ms, T = 32: 55 ms, T = 64: 93 ms, T = 128: 175 ms, T = 256: 347 ms more than a plain step
+  (3 / 5 / 9 / 17 / 34 plain steps). This is why a long copy has to be sure.
+- **State management.** The model has no GDN / DeltaNet layers; the recurrent state is the short-conv history (3 x (2 KVD + 2 D) floats per slot) plus the K / V rows.
+  commit(n) costs 0.18-0.27 ms and the rollback commit(1) the same, independent of T (about 2 % of a plain step).
+- **Register spills (ISA audit,** `data/isa_verify.log`): zero scratch spills in `moe_p3_t`, `moe_p3_isaT`, `w4z_r`, `moe_fp8g_t`, `w4_gemv_r`, `router_logits_T`.
+  The audit compiles without the per-kernel launch properties, so its GRF column is the 128 default for every kernel; `k_ctl_fusedT<*,16>` shows scratch
+  traffic there but is launched with 256 GRF (comment in the source).
+- MoE tile classes (`XIK_P3CLS`) 0..4 for T = 16..256: the default is the best or tied (T = 64: 102.9 ms default, 103.5 class 2, 105.0 class 0, 109.6-124.3 others).
+
+**Copy cap 31 / 63 / 127 / 255.** Measured: cap 255 (`XI_MAX_TOKENS=256`) vs 63 changes nothing beyond noise (13-prompt geo-mean 172.0 vs 172.1; std 260.3 vs 260.8; code 166.9
+vs 164.1, h_jp 107.1 vs 106.0); earlier measurement 31 vs 63: std 231.6 vs 249.2 (section 29). *Simulated* (oracle traces with 255-token proposals,
+`cost2.log` = measured costs extended with the width profile): caps 63 / 127 / 255 give identical schedules and speeds. The reason is arithmetic: a row beyond 64
+costs 0.149 plain steps (1.5 ms) and survives with probability about 0.45 (P(accepted >= 128 | >= 64) = 0.48 over 122 long-match positions), which is the same
+tokens-per-cost as the round already has (3.0 vs 3.1), so the ratio-optimal K stays near 64. A wider cap cannot help until the marginal row gets cheaper.
+
+### Phase 2: adaptive copy length
+The scheduler (`src/sched.rs`) now supports K up to 255: survival checkpoints 128 and 255 (priors fitted on the 255-token traces; only the long-match bucket has
+data), cost shape `vr(t)` = measured table up to 64 plus 0.149 plain steps per row beyond, width classes up to 255 with online scaling. K is still chosen per round
+by maximising expected committed tokens per second with the measured verify cost, so the expert-reuse gain enters through the measured cost curve (per-row
+cost falls from 6.6 ms at T = 2 to 1.6 ms at T = 128). One 128-row pass costs 204.9 ms against 226.5 ms for two 64-row passes plus a commit (-10 %); the single pass
+loses when acceptance ends early (see the loss column), and the survival curve is what weighs that. Result: no measurable change (above); the default K cap
+is 255 only when `XI_MAX_TOKENS` allows it (`xi-run` default 64 keeps 63).
+
+### Phase 3: DSpark draft cost (GPU span of one draft, 4.96 ms before)
+| step | span | change |
+|---|---|---|
+| start | 4.96 ms | profile: 3 drafter layers 3 x 780 us, target head GEMV 0.59 ms, 7 Markov steps 7 x 220 us |
+| `d_attn_rb<8>` + 8-ahead V loads | 4.28 ms | drafter attention: 8 query rows share each K / V row; the PV loop issued its V loads one at a time (300-420 us per layer) |
+| vector loads in `d_mk_state` | 3.92 ms | one 768-thread work-group did 1024 scalar bf16 loads per thread (62 us per step -> 16 us) |
+
+Drafts and confidences are bit-identical to the previous drafter (256 positions, code prompt). Remaining: layer GEMVs and the head at the DRAM roofline
+(about 400 GB/s), 7 sequential Markov logit kernels of 150 us (a 51 MB int8 matrix read 7 times). Pruning the Markov logits to a candidate set is not done:
+the denominator of the drafter confidence needs the whole vocabulary. The gate that avoids drafting when the expected gain is below Plain is the one of
+section 28; with the cheaper draft it opens more often.
+
+### Verify attention (exact)
+`k_attn_pm<4, TB>`: tokens of a block share each K / V row load; per (token, head) the operations are those of `k_attn_p` (same score chain, same per-thread softmax
+partials and group reductions, same ascending PV sums, same split combine). Phase ablation at T = 64 (20.6 ms): PV 13.4 ms, QK chain 3.8, bias 0.7, rest 2.8.
+Default TB = 4 for T >= 8 (T = 2..4 are slower; TB = 8 is slower than 4). Attention time at T = 8 / 64 / 256: 5.0 / 30.7 / 135 -> 3.6 / 19.2 / 83.7 ms; the pass 26.1 / 113.1 /
+399.9 -> 24.9 / 102.9 / 356.8 ms. Switches: `XIK_ATTN_TB=0`, `XIK_DATTN_RB=0`.
+
+### What the targets would take (simulated, oracle traces, sim over-predicts std by about 7 %)
+| change to the measured costs | code | std | geo-mean 13 |
+|---|---|---|---|
+| none | 158.9 | 268 | 168.4 |
+| verify x0.8 | 184.6 | 295 | 189.5 |
+| draft x0.5 | 167.6 | 272 | 177.0 |
+| verify x0.8 and draft x0.5 | 200.7 | 299 | 205.1 |
+| verify x0.6 | 211.2 | 326 | 221.1 |
+| plain step x0.8 | 171.8 | 293 | 182.6 |
+| plain x0.8, verify x0.8, draft x0.5 | 204.1 | 338 | 215.6 |
+
+Code 200 needs verify -20 % together with draft -50 %; std 300 needs verify about -35 %, or verify -20 % with plain -20 %. Reached so far: draft -21 %, verify -5 to -11 % at T >= 8.
+Plain: the T = 1 step is 9.8 ms; experts, dense GEMV and head already run at about 405 GB/s of the 456 GB/s peak (5.96 ms); the other 3.2 ms are attention 1.2, controller 0.75,
+router 0.4, K / V projection 0.3, norms / act-quant / conv 0.5. 120 tok/s (8.3 ms) needs those small kernels halved. The V cache is stored unrounded in fp32, so bf16
+storage would not be lossless; weights and activations were not touched.
+
+### Phase 4: physical DRAM counters (not obtained)
+`perf_event_paranoid = 4` and `dev.xe.observation_paranoid = 1` block unprivileged counters. With root (sudo) the Level Zero metrics enumeration lists only `EuStallSampling`
+for this device, and `/sys/class/drm/card0/metrics` is empty: the installed metrics-discovery 1.16.196 / driver 26.40 expose no OA memory-traffic groups for the B60.
+Programming OA registers by hand was not attempted (risk to the host). The byte figures above remain estimates (each byte counted once per pass, no L2 reuse);
+the L2 effect cannot be quantified without a counter. A ratio that can be checked: estimated bytes x measured speed = 213 GB/s (new hybrid, std) against the 456 GB/s peak.
+
+### Not done / next
+Markov-logit candidate pruning (about -1 ms per draft), vectorised SLM reads in the attention PV loop (the PV phase is 65 % of the attention kernel), a lower-latency
+controller for T >= 16 (12-13 % of the pass), and a Lagrangian copy objective (maximise tokens - lambda x time with lambda the long-run speed instead of the per-round ratio).

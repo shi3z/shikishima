@@ -828,6 +828,41 @@ pub fn oracle_trace(e: &mut Engine, prompt: &[i32], n: usize, max_copy: usize, p
     Ok(out)
 }
 
+/// Verify-width profile (Phase 1 of the long-copy study): after prefilling `prompt`, for every T in `widths` a verify of T tokens of natural
+/// text (the prompt's own tokens, as a copy candidate is built from the history) from the same state: host wall of verify(T), of commit(T)
+/// (all accepted) and of commit(1) (rollback of T - 1 rows), median of `reps`. Text report, one `WIDTH T verify_ms commit_all_ms commit1_ms` per line.
+pub fn width_profile(e: &mut Engine, prompt: &[i32], widths: &[usize], reps: usize) -> Result<String, String> {
+    use std::time::Instant;
+    let mut r = String::new();
+    let med = |mut v: Vec<f64>| { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[v.len() / 2] };
+    let start = |e: &mut Engine| -> Result<i32, String> {
+        e.reset();
+        let mut cur = e.prefill(prompt)?;
+        for _ in 0..4 { cur = e.forward(&[cur], false, true)?[0]; e.discard_pending(); }
+        Ok(cur)
+    };
+    let mut cur = start(e)?;
+    let mut v = vec![];
+    for _ in 0..16 { let t = Instant::now(); cur = e.forward(&[cur], false, true)?[0]; v.push(t.elapsed().as_secs_f64() * 1e3); e.discard_pending(); }
+    r += &format!("WIDTH 1 {:.3} 0 0\n", med(v));
+    for &t in widths {
+        if t > e.max_tokens || t > prompt.len() { continue; }
+        let ids: Vec<i32> = prompt[prompt.len() - t..].to_vec();
+        start(e)?;
+        let (mut vv, mut va, mut v1) = (vec![], vec![], vec![]);
+        for _ in 0..reps {  // verify T, keep 1 row (rollback of T - 1)
+            let t0 = Instant::now(); e.verify(&ids)?; let t1 = Instant::now(); e.commit(1)?; v1.push(t1.elapsed().as_secs_f64() * 1e3); vv.push((t1 - t0).as_secs_f64() * 1e3);
+            e.discard_pending();
+        }
+        for _ in 0..3 {  // verify T, keep all rows
+            e.verify(&ids)?; let t2 = Instant::now(); e.commit(t)?; va.push(t2.elapsed().as_secs_f64() * 1e3);
+            e.discard_pending();
+        }
+        r += &format!("WIDTH {t} {:.3} {:.3} {:.3}\n", med(vv), med(va), med(v1));
+    }
+    Ok(r)
+}
+
 /// Host wall costs of the round building blocks after prefilling `prompt` (the quantities the controller pays):
 /// verify(T) + commit(c) for T = 1..=64, a plain step, a draft, and ingest of p pending tokens. Text report, one `COST key value_ms` per line.
 pub fn cost_profile(e: &mut Engine, prompt: &[i32]) -> Result<String, String> {
