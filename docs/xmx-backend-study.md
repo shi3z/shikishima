@@ -752,3 +752,38 @@ Not done in this step (honest status): the 300 / 200 / 130 targets are NOT reach
 metadata (it compiles the kernels stand-alone, so `grf_size` properties are lost); the DPAS-only micro-benchmark, controller rewrite, Markov-logit
 fusion and plain-decode kernel fusion were not started. Largest remaining shares of a T=64 pass: moe_p3_t 34.5 %, w4z_r 15.2 %, k_ctl_fusedT 13.1 %,
 k_attn_pm 13.3 %.
+
+## 32. Two B60 for one stream, re-evaluation (branch `mgpu-single-stream`; first results)
+
+Everything in this section that is not marked *estimate* was measured with `tools/mgpu2/l0copy.c` (Level Zero immediate command lists, host-visible event pools with kernel timestamps,
+pinned host memory, every wait `zeEventHostSynchronize` with a 2 s bound; no kernel polls host memory, no engine process involved). Raw output: `tools/mgpu2/l0copy_q{0,1}.txt`.
+Single-B60 records are unchanged by this work; no number here is a one-card result.
+
+**Phase 1: transfer paths (measured, median of 100-300).**
+* Direct device-to-device `zeCommandListAppendMemoryCopy` between the two cards is rejected by the driver (`ZE_RESULT_ERROR_INVALID_ARGUMENT`; `zeDeviceCanAccessPeer` = 0 both ways), consistent with section 22. The only path is device -> pinned host -> device.
+* GPU-side copy time (event timestamps) vs host wall time of submit + sync (the difference is the synchronisation cost, 6-17 us per copy):
+
+| size | D0->host GPU / wall (us) | host->D1 GPU / wall (us) | relay D0->host->D1, each synced (us) |
+|---|---|---|---|
+| 64 B | 1.1 / 8.4 | 2.7 / 14.0 | 29 |
+| 256 B | 1.1 / 8.4 | 2.9 / 13.1 | 28 |
+| 1 KB | 1.3 / 8.4 | 3.2 / 13.2 | 28 |
+| 9 KB (1 token) | 1.4 / 9.7 | 5.3 / 12.0 | 28 |
+| 64 KB | 11.0 / 17.1 | 22.1 / 32.3 | 56 |
+| 1 MB | 185 / 194 | 316 / 326 | 525 |
+| 2.25 MB (T=256 activations) | 417 / 424 | 710 / 720 | 1151 |
+| 9 MB | 1666 / 1676 | 2835 / 2848 | 4538 |
+| 20 MB | 3722 / 3737 | 6291 / 6308 | 10060 |
+
+Bandwidth: 5.6 GB/s device -> host, 3.3 GB/s host -> device; latency floor ~28 us per synchronised one-way relay (copy-only queue group: the same, 29 us). The 4.8 ms of section 22 was a property of that polling experiment, not of the copy path.
+
+**Phase 2: draft on GPU 1 (analysis from measured dependencies; not implemented).** The drafter input is the target hidden state of the newly committed tokens (and the drafter's own state): a round can only draft after the verify pass has produced those rows.
+A draft started "assuming full acceptance" still needs the hidden rows of the draft tokens being verified, which exist only when the verify pass ends. So verify and the next draft are a serial chain; moving the drafter to GPU 1 can only add the relay (rows of hidden states: 9 KB per row, ~28 us for 1 row up to ~0.3 ms for 64 rows, plus the draft tokens back, <1 KB) to the 3.9 ms draft. No overlap is available, so no gain is expected; this was not built.
+
+**Phase 3: parallel candidate verification (estimate, not implemented).** Both cards would need identical KV / conv state. The state added per committed token is ~315 KB (K bf16 + V fp32 over the layers, 52 608 values per position, section 29 data); after a round the winning card's rows must reach the other card: 63 accepted rows = ~20 MB = 3.7 ms down + 6.3 ms up (above), i.e. ~10 ms per round against a round of 25-100 ms. A second candidate raises the expected accepted run only modestly (the oracle traces show acceptance of a long copy is ~0.45 per row). Not expected to beat the single-card candidate tree; not built.
+
+**Phase 4: splitting a wide verify pass (estimate from the measured relay + the single-card pass times of section 30/31; not implemented).** Exchange of the activations of T rows per layer: T=64: 590 KB -> 0.11 + 0.19 ms + sync ~ 0.33 ms; T=256: 2.36 MB -> ~1.2 ms. One exchange per layer (48 layers) costs 16 ms (T=64) / 55 ms (T=256); an expert-parallel + tensor-parallel split needs about two per layer: 32 / 110 ms.
+Against the single-card pass of 94 ms (T=64) and 319 ms (T=256), of which at most ~75 % (experts, dense, attention) could be halved: estimated pass 79 ms (T=64, -16 %) and 270 ms (T=256, -15 %) with two exchanges per layer, before the cost of mirroring all state-changing calls and the router / combine order needed for bit-exactness. At T <= 16 (pass 20-35 ms) the same exchanges (28 us latency floor x 96) cost more than they save.
+Consequently only the widest passes could gain, ~15 % of those passes (a few % end to end), far from 400 / 250 tok/s; the engineering (second worker thread, mirrored state, split expert arithmetic with identical summation order) is large. Not adopted without a prototype of a single layer.
+
+**Status.** Phase 1 measured. Phases 2-4: dependency / cost analysis only (labelled *estimate* above); Phase 5 (end-to-end 2-card runs) not run because no 2-card engine path exists that is safe and exact. The 400 / 250 targets are not supported by the measurements.
