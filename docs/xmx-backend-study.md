@@ -813,3 +813,43 @@ Consequently only the widest passes could gain, ~15 % of those passes (a few % e
 Reading: even on this PCIe 3.0 host the model predicts ~9-12 % shorter wide passes; PCIe 5.0 adds only ~2-3 points, because the helper's own MoE time and the fixed latency dominate, not the bandwidth. An adaptive policy would use the helper only for T >= 48 (at T <= 16 the fixed 70 us round trip x 48 exceeds the saving). End-to-end effect: the verify width of the scheduler is mostly <= 64 (copy cap 63), so the average gain on the 13-prompt set is expected to be a few percent (estimate, not measured), well below the 400 / 250 targets.
 
 **Status.** The model is an *estimate*. The requested single-layer two-GPU run (GPU 1 as the MoE helper inside the engine, with a bit-exact comparison of the combine output against the single-GPU pass) has **not** been run: it needs a helper entry point in libxik that runs router, grouping, activation quantisation, the planar expert kernels and the combine for h given rows on device 1 (its own `xik_ctx`, weights loaded on both cards, ~2x model load time), and the bounded host relay of the rows; none of this exists yet (the old mirrored two-GPU mode is not reused). Bit-exactness is argued from the row independence above and must be confirmed by that run before anything is called exact.
+
+## 34. One-layer two-GPU MoE token split: measured, bit-exact; model check; logical-visit pipeline (estimate); independent drafter
+
+Code (branch `mgpu-single-stream`, nothing of the single-B60 path changed; needs `XIK_MGPU=1`): `moe_block_T` (the router + expert + combine launches of `run_layer` for T > 1, copied), `xik_moe_split_bench` (end of `kernels/xik.cpp`), `xi-run --moe-split`.
+Procedure per configuration: rows of a deterministic input go to GPU 0's `in[0]`; reference = all T rows on GPU 0. Split run: GPU 0 relays the last h input rows (tiles of 16 rows, Level Zero copies on a separate in-order queue, GPU0 -> pinned host -> GPU1, the host only polls event status with a 5 s bound),
+GPU 1 (worker thread) runs the MoE of the h rows, relays its combine output back, while GPU 0 runs the MoE of the other T-h rows concurrently. No GPU kernel polls host memory. Result compared bitwise with the reference.
+Layer 7 = planar INT3 experts (44 of the 48 visits), layer 21 = MXFP8 experts (4 visits). Medians of 20 (`tools/mgpu2/moe_split_measured.txt`, microseconds, whole sub-layer including router and combine, input relay and return included in "split").
+
+**Bit-exactness: 0 mismatching floats in all 32 configurations** (T = 32 / 64 / 128 / 256, h = T/8 ... T/2, both expert formats; the rows computed on GPU 1 and the rows computed in a smaller batch on GPU 0 equal the one-GPU result of the full batch).
+
+| layer | T | one GPU | best split (h) | change | GPU0 alone (T-h rows) | GPU1 alone (h rows) |
+|---|---|---|---|---|---|---|
+| 7 (INT3) | 32 | 895 | 842 (12) | -5.9 % | 791 | 544 |
+| 7 | 64 | 1094 | 1079 (16) | -1.4 % | 1023 | 584 |
+| 7 | 128 | 1426 | 1339 (32) | -6.1 % | 1254 | 886 |
+| 7 | 256 | 2294 | 2005 (64) | -12.6 % | 1869 | 1119 |
+| 21 (MXFP8) | 32 | 2050 | 1758 (16) | -14.2 % | 1698 | 1491 |
+| 21 | 64 | 2457 | 2260 (24) | -8.0 % | 2187 | 1870 |
+| 21 | 128 | 3741 | 2902 (48) | -22.4 % | 2788 | 2384 |
+| 21 | 256 | 6080 | 4434 (96) | -27.1 % | 4243 | 3021 |
+
+**Model check (section 33 model vs measurement).** The model was too optimistic for T <= 64: it assumed the MoE time of a few rows falls off linearly toward a 0.5 ms floor; measured, the MoE time is almost flat in the number of rows (GPU 0 with 48 of 64 rows still needs 94 % of the one-GPU time, 1023 vs 1094 us) because the experts are streamed whatever the row count. Predicted T=64 gain 17 % per layer-call; measured 1.4 % (planar) / 8 % (MXFP8). At T >= 128 the prediction was within a factor of 2 (predicted 23 % / 29 % for T = 128 / 256; measured 6-22 % / 13-27 %). The model's pass-level numbers of section 33 (-8.6 ... -14.9 %) are therefore withdrawn.
+Pass estimate from the measured per-layer-call gains (44 INT3 visits + 4 MXFP8 visits per pass; other kernels unchanged): T=32 -3.5 ms (-5.7 %), T=64 -1.5 ms (-1.5 %), T=128 -7.2 ms (-4.3 %), T=256 -19 ms (-6.0 %). Only T >= 128 is worth a helper; the scheduler uses T <= 64 for almost all rounds, so the end-to-end effect is below 1 % (estimate). Fixed cost seen in the measurement: relay in ~0.15-0.27 ms (h = 24-64 rows), 2 events + thread hand-off per visit.
+
+**Physical-layer / visit structure (Phase 2).** `NSLOT = 48` visits per token: layers 0-5, core layers 6-17 visited three times (pass 0 uses slots 6-17, pass 1 slots 24-35, pass 2 slots 36-47), layers 18-23. KV cache and short-convolution history are indexed by visit slot, not by physical layer, so a contiguous range of visits owns its state completely: with stage 1 = visits 0-23 and stage 2 = visits 24-47 the stream (and the controller messages) crosses GPUs **once per chunk and nothing else crosses during a pass** (the loop re-visits the same physical layers, but on a different slot and, if assigned so, on a different GPU: weights of layers 6-17 are needed on both cards). The controller between passes runs on whichever GPU holds the pass end.
+Chunks of one request are causally ordered through the visit-local KV (same GPU, in-order queue), so micro-chunk pipelining keeps attention, KV, conv history and the controller exact. Costs that appear: (a) every chunk rereads the expert weights (est. bytes per pass 14.1 GB at w=64 vs 28.2 GB for two w=64... see table), (b) after a pipelined pass, plain decode steps (T=1, which cannot be pipelined) run on GPU 0 and need the KV of the slots owned by GPU 1: ~147 KB per committed token (24 slots x 6 KB), and in the other direction for tokens produced by plain steps before the next pipelined verify: ~76-83 us of relay per token, asynchronous (a plain step is 9.8 ms), plus rollback bookkeeping on both cards.
+Estimate (`tools/mgpu2/pipeline_model.py`, measured one-B60 pass times of width w split evenly over the stages + the measured relay of 3 tensors per chunk):
+
+| T | C=1 (ms) | C=2 | C=4 | C=8 |
+|---|---|---|---|---|
+| 32 | 61.0 | 58.6 (-4 %) | 64.9 (+6 %) | 82.4 (+35 %) |
+| 64 | 95.9 | 91.9 (-4 %) | 97.5 (+2 %) | 116.7 (+22 %) |
+| 128 | 169.0 | 144.6 (-14 %) | 152.9 (-10 %) | 175.3 (+4 %) |
+| 256 | 320.8 | 254.9 (-21 %) | 240.5 (-25 %) | 274.9 (-14 %) |
+
+Expert + dense bytes read per pass (estimate, XIK_BYTES_EST based): T=256: 18.2 GB (C=1), 32.8 (C=2), 56.4 (C=4), 93.6 (C=8). Both GPUs compute at the same time for 66 % (C=2) / 80 % (C=4) / 89 % (C=8) of the pass (estimate, ideal stage balance). The pipeline loses at T <= 64 (the pass time of a half-width chunk is far more than half: P(32) = 61 ms vs P(64) = 96 ms) and wins only at T >= 128 (-14 ... -25 %), the same regime as the MoE split but with a larger effect; it needs the full two-card mirrored state machine (KV for 24 visits on each card, rollback on both) and gains nothing for plain decode (T=1). Not built; the first measurement to make is a stage-split pass at T=256 (2 x 24 visits).
+
+**Independent draft model on GPU 1 (Phase 3).** No hidden-state-independent small drafter exists in the repository, and none can be trained here. What the numbers say: DSpark conditions on the target's hidden states; without it (`XI_NO_DSPARK=1`, prompt copy only) code runs at 112.3 tok/s instead of 165.6 (+47 % from DSpark, measured), std 271.3 vs 266.5 (DSpark does not help there). Drafting itself is ~8 % of the hybrid time on code (section 23: 0.15 s of 1.91 s); a drafter that overlaps the verify completely could remove at most that 8 %, while any hidden-state-independent drafter must keep ~95 % of DSpark's accepted tokens to break even. A prompt-copy proposer is already hidden-state independent and free (host side). Excluded on these numbers; an independent drafter is a model-training question, not an engine one.
+
+**Not done:** the pipelined stage-split pass itself, per-kernel two-GPU timelines of a whole pass (the utilisation figures above are from the per-layer medians: for layer 7, T=256, h=64 GPU 1 computes 1119 us of the 2005 us split wall = 56 %, GPU 0 93 %, both at the same time for 56 % of the wall), and an end-to-end two-card run (needs the helper integrated in `run_layer`, per visit, and a bounded host relay thread).

@@ -184,6 +184,11 @@ impl Engine {
         unsafe { ffi::xik_set_moe_cfg(self.ctx, cfg) }
     }
     /// (microseconds per call, expert-weight bytes touched) of one NVFP4 expert kernel run back to back.
+    pub fn moe_split_bench(&mut self, layer: i32, t: i32, h: i32, reps: i32, tile: i32) -> Result<([f64; 8], i64), String> {
+        let mut out = [0f64; 8]; let mut mism: std::os::raw::c_long = 0;
+        if unsafe { ffi::xik_moe_split_bench(self.ctx, layer, t, h, reps, tile, out.as_mut_ptr(), &mut mism) } != 0 { return Err(last_error()); }
+        Ok((out, mism as i64))
+    }
     pub fn bench_moe(&mut self, layer: i32, kind: i32, cfg: i32, t: i32, iters: i32) -> Result<(f64, f64), String> {
         let (mut us, mut by) = (0f64, 0f64);
         if unsafe { ffi::xik_bench_moe(self.ctx, layer, kind, cfg, t, iters, &mut us, &mut by) } != 0 {

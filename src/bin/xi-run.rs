@@ -357,6 +357,20 @@ fn main() {
         }
         return;
     }
+    if a.iter().any(|x| x == "--moe-split") {
+        // XIK_MGPU=1: one MoE sub-layer token-split over two GPUs (see xik_moe_split_bench); XI_SPLIT_LAYERS, XI_SPLIT_TS, XI_SPLIT_HS (fractions of T in 1/8), XI_SPLIT_REPS, XI_SPLIT_TILE
+        let layers: Vec<i32> = std::env::var("XI_SPLIT_LAYERS").ok().map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![7, 21]);
+        let ts: Vec<i32> = std::env::var("XI_SPLIT_TS").ok().map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![32, 64, 128, 256]);
+        let hs: Vec<i32> = std::env::var("XI_SPLIT_HS").ok().map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![1, 2, 3, 4]);
+        let reps: i32 = std::env::var("XI_SPLIT_REPS").ok().map(|v| v.parse().unwrap()).unwrap_or(30);
+        let tile: i32 = std::env::var("XI_SPLIT_TILE").ok().map(|v| v.parse().unwrap()).unwrap_or(16);
+        for &l in &layers { for &t in &ts { for &h8 in &hs {
+            let h = (t * h8 / 8).max(1);
+            let (o, mm) = e.moe_split_bench(l, t, h, reps, tile).unwrap();
+            eprintln!("SPLIT layer {l} T={t} h={h}: one GPU {:7.1} us | split wall {:7.1} us | GPU0 alone({}) {:7.1} | GPU1 alone({}) {:7.1} | relay in {:6.1} out {:6.1} | bit mismatches {mm}", o[0], o[1], t - h, o[2], h, o[3], o[4], o[5]);
+        } } }
+        return;
+    }
     if a.iter().any(|x| x == "--bench-moe") {
         let tl: Vec<i32> = std::env::var("XIK_BENCH_TLIST").ok().map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![1, 8]);
         let cfgs: Vec<i32> = std::env::var("XIK_BENCH_CFGS").ok().map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![0, 1, 2, 3]);

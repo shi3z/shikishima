@@ -8053,6 +8053,89 @@ void run_layer(xik_ctx *c, Fwd &f, int layer, int pass, int T, int pos0, bool ha
   }
 }
 
+
+// ---- XIK_MGPU token-split experiment (not used by the engine): the MoE sub-layer of a layer for T > 1 rows, exactly the router + expert + combine launches of
+// run_layer (copied for T > 1: no T == 1 fusions, no diagnostics), reading c->in[0] (T x D) and writing c->moe_o (T x D, before the short conv).
+static void moe_block_T(xik_ctx *c, int layer, int T) {
+  const LayerW &lw = c->L[layer];
+  static const bool rfuse = !getenv("XIK_RFUSE") || atoi(getenv("XIK_RFUSE")) != 0;
+  static const bool rr_active = getenv("XIK_ROUTE_REPLAY") || (getenv("XIK_ROUTE_REC") && atoi(getenv("XIK_ROUTE_REC")));
+  const bool fr = false, fused_grp = false;
+  {
+    static const bool rtr_t = !getenv("XIK_RTR_T") || atoi(getenv("XIK_RTR_T")) != 0;
+    if (rtr_t && exact_mode() && rfuse && T > 1 && !fr && !rr_active && !abl_mask()) router_logits_T(c, lw, T);
+    else gemv_bf16_old(c, lw.router, c->in[0], D, c->tmp1, NE, NE, D, T, false);
+    k_router(c, lw, T);
+  }
+  const bool pfon = false; const int pf_nl = -1; const size_t pf_ro = 0, pf_aq = 0, pf_co = 0; (void)pfon; (void)pf_nl; (void)pf_ro; (void)pf_aq; (void)pf_co;
+  int np = T * TOPK;
+  int nks = 1;
+  if (is_mxfp8(layer)) {
+    if (use_int8()) {
+      int slots = std::min(NE, np);
+      k_group(c, np, T);
+      k_quant_act16(c, c->in[0], D, D, T, c->ahi, c->alo, c->asx);
+      moe_i8g(c, lw.w13, lw.w13_s, c->ahi, c->alo, c->asx, D, true, T, slots, 2 * FI, D, c->gu_part, 2 * FI);
+      phase(c, P_MOE_W13);
+      nks = 1;
+      k_act(c, np, 1);
+      k_quant_act16(c, c->act, FI, FI, np, c->ahi, c->alo, c->asx);
+      moe_i8g(c, lw.w2, lw.w2_s, c->ahi, c->alo, c->asx, FI, false, T, slots, D, FI, c->yp_part, D);
+    } else if (getenv("XIK_OLD_FP8")) {
+      expert_fp8<true>(c, lw, c->in[0], D, c->gu_part, 2 * FI, c->ridx, np, 2 * FI, D);
+      phase(c, P_MOE_W13);
+      k_act(c, np, 1);
+      expert_fp8<false>(c, lw, c->act, FI, c->yp_part, D, c->ridx, np, D, FI);
+    } else {
+      if (!fr && !fused_grp) { if (fuse2_mask() & 1 && !(abl_mask())) k_cvt_group(c, c->in[0], c->x16_in, (size_t)T * D, np, T); else { k_cvt_f16(c, c->in[0], c->x16_in, (size_t)T * D);
+      k_group(c, np, T); } }
+      int slots = std::min(NE, np);
+      nks = fp8_ks();
+      moe_fp8g(c, lw.w13, lw.w13_s, c->x16_in, D, true, T, slots, 2 * FI, D, c->gu_part, 2 * FI, (size_t)np * 2 * FI);
+      phase(c, P_MOE_W13);
+      k_act(c, np, nks);
+      moe_fp8g(c, lw.w2, lw.w2_s, c->x16_act, FI, false, T, slots, D, FI, c->yp_part, D, (size_t)np * D);
+    }
+  } else {
+    int mcfg = (c->moe_cfg >= 0) ? c->moe_cfg : 1;  // one K split for every T: results must not depend on the verify width
+    nks = MOE_CFGS[mcfg].ks;
+    if (!fr && !fused_grp) { if (fuse2_mask() & 1 && !(abl_mask())) k_cvt_group(c, c->in[0], c->x16_in, (size_t)T * D, np, T); else { k_cvt_f16(c, c->in[0], c->x16_in, (size_t)T * D);
+    k_group(c, np, T); } }
+    int slots = std::min(NE, np);
+    if (lw.w3p && nks == 1) {  // planar INT3 experts on native u2 x s8 DPAS
+      P3Bufs &pb = p3_bufs(c);
+      if (!(fused_grp && T == 1)) k_aq(c, c->in[0], D, T, D, pb.aq1, pb.as1, pb.sm1, false, true);
+      static const bool mchain = getenv("XIK_MOECHAIN") && atoi(getenv("XIK_MOECHAIN")) != 0;
+      // GPU-to-GPU exchange through shared host memory: the first full-model run with it took the host down (2026-11-30); never on by default
+      static const bool msplit = getenv("XIK_MGPU_SPLIT_UNSAFE") && atoi(getenv("XIK_MGPU_SPLIT_UNSAFE")) != 0;
+      if (c->mg && msplit && T == 1 && fused_grp && np == TOPK) {  // two-GPU mode: 4 of the 8 expert slots on each device, w2 rows exchanged
+        moe_p3g(c, lw.w13, lw.w13_s, pb.aq1, pb.as1, pb.sm1, true, T, 4, 2 * FI, D, c->gu_part, (size_t)np * 2 * FI, 2 * FI, 4 * c->mg_role);
+        k_act_q(c, np, pb.aq2);
+        moe_p3g(c, lw.w2, lw.w2_s, pb.aq2, pb.as2, pb.sm2, false, T, 4, D, FI, c->yp_part, (size_t)np * D, D, 4 * c->mg_role);
+        k_mg_xchg(c);
+      } else
+      if (mchain && T == 1 && fused_grp) moe_chain(c, lw, np);
+      else {
+      moe_p3g(c, lw.w13, lw.w13_s, pb.aq1, pb.as1, pb.sm1, true, T, slots, 2 * FI, D, c->gu_part, (size_t)np * 2 * FI, 2 * FI);
+      phase(c, P_MOE_W13);
+      if (pfon && pf_nl >= 0) pf_set(g_ablk[pf_nl], pf_ro, pf_aq);
+      k_act_q(c, np, pb.aq2);
+      moe_p3g(c, lw.w2, lw.w2_s, pb.aq2, pb.as2, pb.sm2, false, T, slots, D, FI, c->yp_part, (size_t)np * D, D);
+      }
+    } else {
+    if (lw.w3_13) moe_w3g(c, lw.w13, lw.w13_s, c->x16_in, D, true, T, slots, 2 * FI, D, c->gu_part, (size_t)np * 2 * FI, 2 * FI);
+    else moe_fp4g(c, mcfg, lw.w13, lw.w13_s, c->x16_in, D, true, lw.w13_amax, lw.w13_den, T, slots, 2 * FI, D, c->gu_part,
+             (size_t)np * 2 * FI, 2 * FI);
+    phase(c, P_MOE_W13);
+    k_act(c, np, nks);
+    if (lw.w3_2) moe_w3g(c, lw.w2, lw.w2_s, c->x16_act, FI, false, T, slots, D, FI, c->yp_part, (size_t)np * D, D);
+    else moe_fp4g(c, mcfg, lw.w2, lw.w2_s, c->x16_act, FI, false, lw.w2_amax, lw.w2_den, T, slots, D, FI, c->yp_part,
+             (size_t)np * D, D);
+    }
+  }
+  k_moe_combine(c, T, nks);
+}
+
 }  // namespace
 
 // near-tie diagnostics / fallback (XIK_TOP2=1): largest and second largest softcapped logit of every row (ties -> both equal), after k_softcap_argmax
@@ -9374,15 +9457,15 @@ extern "C" void xik_layout_report(xik_ctx *c, int layer) {
 
 // ---- two-GPU mode: worker thread for the second device and the mirrored C API
 struct MgWorker {
-  std::thread th; std::mutex m; std::condition_variable cv; std::function<int()> fn; bool has = false, done = false; int ret = 0;
+  std::thread th; std::mutex m; std::condition_variable cv; std::function<int()> fn; bool has = false, done = false; int ret = 0; std::string err;
   void start() {
     th = std::thread([this] {
       tl_dev = 1;
       for (;;) {
         std::function<int()> f;
         { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return has; }); f = fn; has = false; }
-        int r = f();
-        { std::lock_guard<std::mutex> lk(m); ret = r; done = true; }
+        g_err.clear(); int r = f();
+        { std::lock_guard<std::mutex> lk(m); ret = r; err = g_err; done = true; }
         cv.notify_all();
       }
     });
@@ -9397,6 +9480,7 @@ template <class F> static int mg_run(xik_ctx *c, F f) {
   xik_ctx *p = c->peer;
   g_mgw->post([=]() { return f(p); });
   const int r1 = f(c), r2 = g_mgw->wait();
+  if (!r1 && r2) g_err = "device 1: " + g_mgw->err;
   return r1 ? r1 : r2;
 }
 extern "C" {
@@ -9406,7 +9490,7 @@ xik_ctx *xik_create(int max_ctx, int max_tokens) {
   g_mgw = new MgWorker(); g_mgw->start();
   xik_ctx *c2 = nullptr;
   g_mgw->post([&]() { c2 = xik_create_impl(max_ctx, max_tokens); return c2 ? 0 : 1; });
-  if (g_mgw->wait() || !c2) { g_err = "two-GPU mode: second context failed"; return nullptr; }
+  if (g_mgw->wait() || !c2) { g_err = "two-GPU mode: second context failed: " + g_mgw->err; return nullptr; }
   c->peer = c2; c->mg_role = 0; c2->mg_role = 1;
   MgBox *b = new MgBox();
   b->flag = sycl::malloc_host<uint32_t>(64, mg_ctx()); memset(b->flag, 0, 256);
@@ -9437,4 +9521,75 @@ void xik_discard_pending(xik_ctx *c) { mg_run(c, [=](xik_ctx *x) { xik_discard_p
 int xik_draft(xik_ctx *c, int32_t anchor, int32_t *out7) { return mg_run(c, [=](xik_ctx *x) { thread_local int32_t o2[8]; return xik_draft_impl(x, anchor, x == c ? out7 : o2); }); }
 // xik_draft plus the drafter's top-1 softmax probability of every proposed token (-1 when XIK_MKQ=0)
 int xik_draft_conf(xik_ctx *c, int32_t anchor, int32_t *out7, float *conf7) { return mg_run(c, [=](xik_ctx *x) { thread_local int32_t o2[8]; thread_local float f2[8]; return xik_draft_impl(x, anchor, x == c ? out7 : o2, x == c ? conf7 : f2); }); }
+}
+
+// ---- XIK_MGPU=1 experiment: one MoE sub-layer of `layer` for T rows, token-split over the two B60 (GPU 1 = helper for the last h rows).  Everything goes through host
+// memory with Level Zero copies (SYCL memcpy on separate in-order queues), tiled; the host only polls event status with a timeout (no GPU polling of host memory).
+// Reports medians (us) of: out[0] one GPU, all T rows; out[1] split wall (rows out -> helper MoE -> rows back, GPU 0 computes T-h rows meanwhile); out[2] GPU 0 alone T-h rows;
+// out[3] GPU 1 alone h rows; out[4] relay of h rows to GPU 1; out[5] relay of h rows back; *mism = number of floats of the split result that differ bitwise from the one-GPU result.
+static bool qev_wait(sycl::event e, int ms) {
+  const auto t0 = std::chrono::steady_clock::now();
+  while (e.get_info<sycl::info::event::command_execution_status>() != sycl::info::event_command_status::complete) {
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() > ms) return false;
+    std::this_thread::yield();
+  }
+  return true;
+}
+static void qdrain(sycl::queue &q, int ms = 20000) { if (!qev_wait(q.ext_oneapi_submit_barrier(), ms)) throw std::runtime_error("GPU wait timeout (bounded)"); }
+extern "C" int xik_moe_split_bench(xik_ctx *c, int layer, int T, int h, int reps, int tile, double *out, long *mism) {
+  try {
+    if (!c->peer || !g_mgw) { g_err = "needs XIK_MGPU=1"; return 1; }
+    if (h < 1 || h >= T || T > 256) { g_err = "bad T / h"; return 1; }
+    xik_ctx *p = c->peer;
+    auto med = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+    auto now_us = [] { return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    // deterministic input rows (same on both devices after the relay), spread so that every expert gets used
+    std::vector<float> x((size_t)T * D); { uint32_t r = 12345; for (auto &v : x) { r = r * 1664525u + 1013904223u; v = ((int)(r >> 9) - (1 << 22)) * (1.0f / (1 << 22)) * 2.0f; } }
+    c->q.memcpy(c->in[0], x.data(), x.size() * 4).wait();
+    // reference: one GPU, all rows
+    std::vector<float> ref((size_t)T * D), got((size_t)T * D);
+    std::vector<double> tf;
+    for (int i = -3; i < reps; i++) { double t0 = now_us(); moe_block_T(c, layer, T); qdrain(c->q); if (i >= 0) tf.push_back(now_us() - t0); }
+    c->q.memcpy(ref.data(), c->moe_o, ref.size() * 4).wait();
+    out[0] = med(tf);
+    const size_t tail = (size_t)(T - h) * D, rowb = (size_t)D * 4;
+    float *Hin = sycl::malloc_host<float>((size_t)h * D, mg_ctx()), *Hout = sycl::malloc_host<float>((size_t)h * D, mg_ctx());
+    sycl::queue cq0(mg_ctx(), mg_devs()[0], sycl::property::queue::in_order{});
+    sycl::queue *cq1 = nullptr;
+    int nt = (h + tile - 1) / tile;
+    std::vector<double> ts, ta, tb, tr_in, tr_out;
+    std::vector<sycl::event> ein(nt);
+    for (int i = -3; i < reps; i++) {
+      // (a) GPU 0 alone, T-h rows (own in[0] rows [0, T-h))
+      { double t0 = now_us(); moe_block_T(c, layer, T - h); qdrain(c->q); if (i >= 0) ta.push_back(now_us() - t0); }
+      // (b) GPU 1 alone, h rows (its in[0] holds the last relay, or zeros before the first one: the kernels are data independent in time)
+      { double t0 = 0; g_mgw->post([&] { t0 = now_us(); moe_block_T(p, layer, h); qdrain(p->q); tb.push_back(now_us() - t0); return 0; }); g_mgw->wait(); if (i < 0) tb.pop_back(); }
+      // (c) the split
+      double t0 = now_us();
+      for (int k = 0; k < nt; k++) { size_t o = (size_t)k * tile * D, n = std::min((size_t)tile, (size_t)h - (size_t)k * tile) * D; ein[k] = cq0.memcpy(Hin + o, c->in[0] + tail + o, n * 4); }
+      double t_in_done = 0, t_out_done = 0;
+      g_mgw->post([&] {
+        if (!cq1) cq1 = new sycl::queue(mg_ctx(), mg_devs()[1], sycl::property::queue::in_order{});
+        for (int k = 0; k < nt; k++) {
+          if (!qev_wait(ein[k], 5000)) throw std::runtime_error("relay in timeout");
+          size_t o = (size_t)k * tile * D, n = std::min((size_t)tile, (size_t)h - (size_t)k * tile) * D; cq1->memcpy(p->in[0] + o, Hin + o, n * 4);
+        }
+        qdrain(*cq1); t_in_done = now_us();
+        moe_block_T(p, layer, h); qdrain(p->q);
+        cq1->memcpy(Hout, p->moe_o, (size_t)h * D * 4); qdrain(*cq1); t_out_done = now_us();
+        return 0;
+      });
+      moe_block_T(c, layer, T - h); qdrain(c->q);
+      if (g_mgw->wait()) throw std::runtime_error("helper failed");
+      cq0.memcpy(c->moe_o + tail, Hout, (size_t)h * D * 4); qdrain(cq0);
+      double t1 = now_us();
+      if (i >= 0) { ts.push_back(t1 - t0); tr_in.push_back(t_in_done - t0); tr_out.push_back(t1 - t_out_done); }
+    }
+    c->q.memcpy(got.data(), c->moe_o, got.size() * 4).wait();
+    long bad = 0; for (size_t i = 0; i < got.size(); i++) if (memcmp(&got[i], &ref[i], 4)) bad++;
+    *mism = bad;
+    out[1] = med(ts); out[2] = med(ta); out[3] = med(tb); out[4] = med(tr_in); out[5] = med(tr_out);
+    sycl::free(Hin, mg_ctx()); sycl::free(Hout, mg_ctx());
+    return 0;
+  } catch (std::exception &e) { g_err = e.what(); return 1; }
 }
