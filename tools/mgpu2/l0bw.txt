@@ -1,0 +1,7 @@
+sysman-order dev0 GPU->host alone: 5.62 GB/s
+sysman-order dev0 host->GPU alone: 5.79 GB/s
+sysman-order dev1 GPU->host alone: 2.79 GB/s
+sysman-order dev1 host->GPU alone: 3.32 GB/s
+both GPUs at once, GPU->host: dev0 5.53 GB/s, dev1 2.80 GB/s
+both GPUs at once, host->GPU: dev0 5.71 GB/s, dev1 3.27 GB/s
+opposite directions at once (dev0 GPU->host, dev1 host->GPU): 5.54 / 3.30 GB/s
